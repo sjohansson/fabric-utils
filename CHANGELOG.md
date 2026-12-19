@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-19
+
 First public release. It targets Microsoft Fabric Runtime 2.0 (Spark 4.1.1, Delta Lake 4.2, Python 3.13); the
 Spark-free core also installs on Python 3.12. The library is on `0.y.z`: a minor release may change an API, and the
 changelog marks every such change **Breaking**. The test suite and the Fabric smoke tests passed in a Fabric
