@@ -1,0 +1,42 @@
+# Reference notebooks
+
+Notebooks that teach `fabric-utils` and notebooks the delivery pipeline runs. Import them into a Fabric workspace and
+attach the Environment that holds the `fabric_utils` wheel, or let `scripts/deploy_workspace.py` import and attach
+them all (see [docs/delivery.md](../docs/delivery.md)). `tests/unit/test_reference_notebooks.py` checks every code
+cell (imports, attributes, keyword arguments, and commented-out code) against the real API.
+
+Cells that need Fabric (a lakehouse, `notebookutils`, a vault) start with the comment `# Fabric only:`. All other
+cells run on small `spark.createDataFrame` samples.
+
+## Tutorials
+
+Every notebook starts from the same bootstrap (`%run setup`). The notebooks are independent; the
+order below is a suggested path from basics to a full run.
+
+| Order | Notebook | Topic | Prerequisites |
+| --- | --- | --- | --- |
+| 1 | `walkthrough-core.ipynb` | `init`, `inject`, common imports, metadata conventions, `Result`, utilities | Environment attached |
+| 2 | `walkthrough-metadata-config.ipynb` | `MetadataConfig`: naming and vocabulary, custom configs | Environment attached |
+| 3 | `walkthrough-patterns.ipynb` | row hash, business and surrogate keys, `enrich`, `deduplicate`, watermarks, `flatten_json`, appends and merges | Environment attached; `enrich_raw` cell needs CSV files under `Files/raw/orders/` |
+| 4 | `walkthrough-schema-tools.ipynb` | `compare_schemas`, `validate_schema`, `schema_check`, a schema gate | Environment attached |
+| 5 | `walkthrough-lakehouse.ipynb` | lakehouse discovery, creating tables with a `TablePolicy`, single-table and workspace-wide Delta maintenance | Environment attached; default lakehouse with Delta tables |
+| 6 | `walkthrough-notebook-contract.ipynb` | row counts, run timer, the pipeline exit contract | Environment attached |
+| 7 | `walkthrough-keyvault.ipynb` | `get_secret`, `try_get_secret`, service principal, `SecretStr` | Environment attached; a Key Vault and read permission on its secrets |
+| 8 | `walkthrough-direct-interface.ipynb` | the DIRECT orchestration database client | Environment attached; DIRECT database and `direct_control_*` Variable Library entries (see Key Vault above for the client secret) |
+| 9 | `walkthrough-medallion.ipynb` | one load from bronze to gold with library calls only: `ensure_table_for`, `append`, `WatermarkStore`, `scd2_merge`, `scd1_upsert`, the exit contract | Environment attached; default schema-enabled lakehouse for the `# Fabric only:` cells |
+
+## Delivery notebooks
+
+Not tutorials. Do not edit them unless you change the delivery process.
+
+| Notebook | Used by |
+| --- | --- |
+| `setup.ipynb` | every other notebook, through `%run setup` (loads the library, applies Spark settings, injects the helpers) |
+| `test-setup.ipynb` | `test-runner.ipynb`, through `%run test-setup` (extracts `fabric_utils_tests.zip` and imports the runner) |
+| `test-runner.ipynb` | the deploy workflow, which runs it after each Environment publish to run the test suite inside Fabric |
+
+## Editing notebooks
+
+Notebooks are JSON. Change them with a script that loads the file with `json`, edits `cell['source']` and writes it
+back with `json.dump(nb, f, indent=1, ensure_ascii=False)` plus a trailing newline. Give new cells fresh ids and leave
+`outputs` empty. Run `python -m pytest tests/unit/test_reference_notebooks.py` afterwards.

@@ -1,0 +1,188 @@
+# CI — lint, type-check and test every pull request and push to main.
+#
+# Jobs
+#   lint       ruff check + ruff format --check over src, tests, scripts, noxfile.py
+#   typecheck  pyright src
+#   changelog  (PRs only) warn when CHANGELOG.md [Unreleased] is empty; fail when the heading is missing
+#   test       pytest on Python 3.13 with a Temurin 21 JDK; FABRIC_UTILS_REQUIRE_SPARK=1
+#              turns an unavailable Spark into a hard failure and the log must contain the
+#              "<N> Spark-marked tests executed against a live session." line (N > 0) printed by
+#              tests/conftest.py, which counts the Spark-marked tests whose call phase ran.
+#              tests/scripts (delivery scripts) run as part of the same pytest invocation.
+#   test-core-py312  pytest -m "not spark and not fabric" on Python 3.12 (Fabric Python notebook kernel)
+#
+# All actions are pinned to full commit SHAs; Renovate keeps them current.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call: # reused by release.yml to gate publishing on the tagged SHA
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_DEFAULT: "3.13"
+  COVERAGE_GATE: "80"
+
+jobs:
+  lint:
+    name: Lint & format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_DEFAULT }}
+
+      - name: Install ruff
+        run: python -m pip install --quiet "$(python -c "import tomllib; d = tomllib.load(open('pyproject.toml', 'rb')); print(next(x for x in d['project']['optional-dependencies']['dev'] if x.startswith('ruff')))")"
+
+      - name: Ruff check
+        run: python -m ruff check src tests scripts noxfile.py
+
+      - name: Ruff format check
+        run: python -m ruff format --check src tests scripts noxfile.py
+
+  typecheck:
+    name: Type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_DEFAULT }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package with dev extras
+        run: python -m pip install --quiet -e ".[dev]"
+
+      - name: Pyright
+        run: python -m pyright src
+
+  changelog:
+    name: Changelog check
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_DEFAULT }}
+
+      - name: Verify [Unreleased] section
+        run: |
+          set -o pipefail
+          python scripts/changelog_section.py check-unreleased --allow-empty 2>&1 | tee check.log
+          if grep -q '^warning:' check.log; then
+            echo "::warning file=CHANGELOG.md::CHANGELOG.md [Unreleased] is empty — add notes for this change."
+          fi
+
+  test:
+    name: Tests (py${{ matrix.python-version }}, Spark 4.1)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package with dev extras
+        run: python -m pip install --quiet -e ".[dev]"
+
+      - name: Run pytest (Spark required)
+        env:
+          FABRIC_UTILS_REQUIRE_SPARK: "1"
+          PYSPARK_PYTHON: python
+          PYSPARK_DRIVER_PYTHON: python
+        run: |
+          set -o pipefail
+          mkdir -p TestResults
+          python -m pytest \
+            --junitxml=TestResults/pytest-results.xml \
+            --cov=fabric_utils \
+            --cov-report=xml:TestResults/coverage.xml \
+            --cov-report=term-missing:skip-covered \
+            2>&1 | tee TestResults/pytest-output.txt
+
+      - name: Assert the Spark suite actually ran
+        run: |
+          # conftest prints "<N> Spark-marked tests executed ..." only when N > 0 tests ran their call phase.
+          if ! grep -Eq '\] [1-9][0-9]* Spark-marked tests executed against a live session' TestResults/pytest-output.txt; then
+            echo "::error::conftest reported no executed Spark-marked tests — the Spark suite was skipped or deselected."
+            exit 1
+          fi
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse('TestResults/pytest-results.xml').getroot()
+          suites = root.findall('testsuite') or [root]
+          tests = sum(int(s.get('tests', 0)) for s in suites)
+          skipped = sum(int(s.get('skipped', 0)) for s in suites)
+          print(f'tests={tests} skipped={skipped}')
+          if tests == 0:
+              raise SystemExit('no tests were collected')
+          PY
+
+      - name: Coverage gate
+        run: |
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          pct = round(float(ET.parse('TestResults/coverage.xml').getroot().get('line-rate', 0)) * 100, 1)
+          gate = float(os.environ['COVERAGE_GATE'])
+          print(f'line coverage: {pct}% (gate {gate}%)')
+          if pct < gate:
+              raise SystemExit(f'coverage {pct}% is below the {gate}% gate')
+          PY
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-py${{ matrix.python-version }}
+          path: TestResults/
+          retention-days: 14
+
+  test-core-py312:
+    # Fabric Python notebooks (no Spark) default to Python 3.12; requires-python is >=3.12 for them.
+    # Runs the suite without the Spark- and Fabric-marked tests; the Spark suite runs on 3.13 above.
+    name: Tests (py3.12, Spark-free core)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package with dev extras
+        run: python -m pip install --quiet -e ".[dev]"
+
+      - name: Run pytest (no Spark, no Fabric)
+        run: python -m pytest -m "not spark and not fabric"

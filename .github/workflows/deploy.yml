@@ -1,0 +1,172 @@
+# Deploy — roll a released wheel out to the Fabric Environments dev → test → prod.
+#
+# Called by release.yml after a GitHub Release exists, or started manually
+# (workflow_dispatch) with the tag of an existing release.
+#
+# One matrix job per GitHub Environment, run strictly in order (max-parallel: 1) so a
+# failure in dev stops test and prod. Protection rules on the GitHub Environments
+# (Settings → Environments → <name> → Required reviewers) gate test/prod; prod MUST
+# have required reviewers configured.
+#
+# Per-environment configuration (Settings → Environments → <name>):
+#   Variables
+#     FABRIC_WORKSPACE_ID           workspace that holds the Environment item
+#     FABRIC_ENVIRONMENT_ID         Environment item that receives the wheel
+#     FABRIC_TESTS_LAKEHOUSE_PATH   OneLake DFS directory for the tests ZIP, e.g.
+#                                   https://onelake.dfs.fabric.microsoft.com/<workspaceId>/<lakehouseId>/Files/python
+#     FABRIC_TEST_NOTEBOOK_ID       (optional) notebook item to run after publishing (reference-notebooks/test-runner.ipynb)
+#   Secrets (OIDC federated credential on the app registration, subject repo:<owner>/<repo>:environment:<name>)
+#     AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+#
+# The service principal needs the Contributor role on each Fabric workspace.
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to deploy (vX.Y.Z)
+        required: true
+        type: string
+      environments:
+        description: Comma-separated GitHub Environments, deployed in order
+        required: false
+        type: string
+        default: dev,test,prod
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to deploy (vX.Y.Z)
+        required: true
+        type: string
+      environments:
+        description: Comma-separated GitHub Environments, deployed in order
+        required: false
+        type: string
+        default: dev,test,prod
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      environments: ${{ steps.plan.outputs.environments }}
+    steps:
+      - name: Resolve environment list
+        id: plan
+        env:
+          ENVIRONMENTS: ${{ inputs.environments }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag '$TAG' is not of the form vX.Y.Z"
+            exit 1
+          fi
+          LIST=$(printf '%s' "$ENVIRONMENTS" | jq -R -c 'split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')
+          if ! echo "$LIST" | jq -e 'all(.[]; test("^[A-Za-z0-9_-]+$"))' >/dev/null; then
+            echo "::error::environment names may contain only letters, numbers, underscores and hyphens"
+            exit 1
+          fi
+          echo "environments=$LIST" >> "$GITHUB_OUTPUT"
+          echo "Deploying $TAG to $LIST"
+
+  deploy:
+    name: Deploy → ${{ matrix.environment }}
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        environment: ${{ fromJSON(needs.plan.outputs.environments) }}
+    environment:
+      name: ${{ matrix.environment }}
+    env:
+      TAG: ${{ inputs.tag }}
+      ENVIRONMENT_NAME: ${{ matrix.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts
+            .github
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install script dependencies
+        run: python -m pip install --quiet "requests>=2.31"
+
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir dist \
+            --pattern 'fabric_utils-*.whl' --pattern 'fabric_utils_tests.zip' --pattern 'SHA256SUMS.txt'
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          WHEEL=$(ls dist/fabric_utils-*.whl | head -1)
+          echo "WHEEL=$WHEEL" >> "$GITHUB_ENV"
+          echo "Deploying $WHEEL"
+
+      # azure/login is kept only for the OneLake upload action (az storage token, minted right after login).
+      # The Fabric API steps do NOT rely on it: deploy_environment.py mints every Fabric token from a NEW
+      # GitHub ID token (--token-from-github-oidc), renewing before expiry and on HTTP 401, because the
+      # assertion azure/login exchanged is short-lived and az may not be able to renew after ~1 hour.
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # The OneLake upload uses the az session from azure/login, so it runs straight after login while the
+      # federated assertion is fresh (the publish wait below can take 30 minutes).
+      - name: Upload tests ZIP to OneLake
+        uses: ./.github/actions/upload-to-onelake
+        with:
+          onelake-directory-url: ${{ vars.FABRIC_TESTS_LAKEHOUSE_PATH }}
+          local-file: dist/fabric_utils_tests.zip
+
+      - name: Upload wheel, publish Environment and wait
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        run: |
+          python scripts/deploy_environment.py --token-from-github-oidc deploy \
+            --workspace-id "${{ vars.FABRIC_WORKSPACE_ID }}" \
+            --environment-id "${{ vars.FABRIC_ENVIRONMENT_ID }}" \
+            --wheel "$WHEEL" \
+            --timeout-minutes 30
+
+      - name: Run the in-Fabric test notebook
+        if: vars.FABRIC_TEST_NOTEBOOK_ID != ''
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        run: |
+          python scripts/deploy_environment.py --token-from-github-oidc run-notebook \
+            --workspace-id "${{ vars.FABRIC_WORKSPACE_ID }}" \
+            --notebook-id "${{ vars.FABRIC_TEST_NOTEBOOK_ID }}" \
+            --param "environment=$ENVIRONMENT_NAME" \
+            --param "expected_version=${TAG#v}" \
+            --timeout-minutes 60
+
+      - name: Summary
+        run: |
+          {
+            echo "### Deployed $TAG → $ENVIRONMENT_NAME"
+            echo ""
+            echo "- Wheel: \`$(basename "$WHEEL")\`"
+            echo "- Environment: \`${{ vars.FABRIC_ENVIRONMENT_ID }}\` in workspace \`${{ vars.FABRIC_WORKSPACE_ID }}\`"
+            echo "- Tests ZIP: \`${{ vars.FABRIC_TESTS_LAKEHOUSE_PATH }}/fabric_utils_tests.zip\`"
+          } >> "$GITHUB_STEP_SUMMARY"

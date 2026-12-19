@@ -1,0 +1,162 @@
+[build-system]
+requires = ["setuptools>=77", "setuptools-scm>=8"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fabric-utils"
+dynamic = ["version"]
+description = "Shared PySpark helpers and notebook bootstrap for Microsoft Fabric (Runtime 2.0)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"  # 3.12 for Fabric Python notebooks; Runtime 2.0 is 3.13
+authors = [{ name = "Stefan Johansson" }]
+keywords = ["microsoft-fabric", "pyspark", "delta-lake", "lakehouse", "medallion"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Topic :: Database",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+    "Typing :: Typed",
+]
+# Runtime dependencies are intentionally minimal. The wheel is installed into a
+# Fabric Environment (Full mode) which resolves these from PyPI. The Runtime 2.0
+# image ships all six (and azure-keyvault-secrets); checked 2026-11-14, see
+# "Dependency policy" in specs/architecture.md.
+# Floor rule: match the minimum that PySpark 4.1 or the Runtime 2.0 image requires; raise a floor only for a
+# feature or fix the library needs. See "Dependency policy" in specs/architecture.md.
+dependencies = [
+    "azure-identity>=1.17",      # Direct and Key Vault credentials (direct_interface.connection, utils.keyvault)
+    "pandas>=2.2",               # re-exported as `pd` by common_imports
+    "pyodbc>=5.0",               # Direct connections (direct_interface.connection)
+    "python-dateutil>=2.8",      # `relativedelta` re-exported by common_imports
+    "requests>=2.31",            # OneLake table API fallback (lakehouse.catalog)
+    "sqlalchemy>=2.0",           # Direct connection pooling (direct_interface.connection)
+]
+
+[project.optional-dependencies]
+# Pinned to Fabric Runtime 2.0 (Spark 4.1.1, Delta Lake 4.2). delta-spark 4.2.0
+# requires pyspark<=4.1.1, so these move together.
+spark = [
+    "pyspark==4.1.1",
+    "delta-spark==4.2.0",
+]
+keyvault = ["azure-keyvault-secrets>=4.8"]
+dev = [
+    "fabric-utils[spark,keyvault]",
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "pyright>=1.1.390",
+    "ruff==0.17.7",
+    "nox>=2024.4",
+    "build>=1.2",
+]
+# The Fabric CLI (fab) that scripts/deploy_workspace.py drives. Kept out of dev so CI and the WSL Spark
+# venv do not install it; scripts/setup.ps1 installs ".[dev,deploy]" into .venv.
+deploy = ["ms-fabric-cli>=1.9,<2"]
+
+[project.urls]
+Homepage = "https://github.com/sjohansson/fabric-utils"
+Repository = "https://github.com/sjohansson/fabric-utils"
+Issues = "https://github.com/sjohansson/fabric-utils/issues"
+Documentation = "https://github.com/sjohansson/fabric-utils#readme"
+Security = "https://github.com/sjohansson/fabric-utils/security/policy"
+Changelog = "https://github.com/sjohansson/fabric-utils/blob/main/CHANGELOG.md"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+fabric_utils = ["py.typed"]
+
+# ── Versioning (setuptools-scm) ──────────────────────────────────────────
+# Version is derived from git tags: git tag v1.1.0 -> version "1.1.0".
+# _version.py is generated at build/install time and is git-ignored.
+[tool.setuptools_scm]
+version_file = "src/fabric_utils/_version.py"
+tag_regex = "^v(?P<version>\\d+\\.\\d+\\.\\d+)$"
+fallback_version = "0.0.0"
+
+# ── Ruff ─────────────────────────────────────────────────────────────────
+[tool.ruff]
+target-version = "py312"  # the floor, so 3.13-only syntax is caught
+line-length = 120
+src = ["src", "tests"]
+extend-exclude = ["src/fabric_utils/_version.py", "reference-notebooks"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort (import ordering)
+    "N",   # pep8-naming
+    "UP",  # pyupgrade (modern Python syntax)
+    "B",   # flake8-bugbear
+    "SIM", # flake8-simplify
+    "TCH", # flake8-type-checking (move imports behind TYPE_CHECKING)
+    "RUF", # ruff-specific rules
+    "D",   # pydocstyle — docstring presence, formatting, and quote style
+    "T20", # flake8-print — no print() in library code (use logging / utils.print)
+]
+ignore = [
+    "N812",  # lowercase-imported-as-non-lowercase (F, T, W aliases are conventional in PySpark)
+    "E501",  # line-too-long (handled by formatter)
+    "D100",  # missing docstring in public module (too noisy for __init__.py re-exports)
+    "D104",  # missing docstring in public package
+    "D105",  # missing docstring in magic method
+    "D107",  # missing docstring in __init__ (covered by class docstring)
+    "D401",  # first line of docstring should be in imperative mood (too opinionated)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "T20", "RUF012", "N802", "N817", "N818"]
+"src/fabric_utils/utils/print.py" = ["T20"]
+"scripts/**" = ["D", "T20"]
+"noxfile.py" = ["D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.isort]
+known-first-party = ["fabric_utils"]
+
+[tool.ruff.format]
+quote-style = "single"
+
+# ── Pytest ───────────────────────────────────────────────────────────────
+[tool.pytest.ini_options]
+addopts = "-q --strict-markers"
+filterwarnings = [
+    "default",
+    "error::DeprecationWarning:fabric_utils",
+    "error::FutureWarning:fabric_utils",
+    "ignore::pytest.PytestRemovedIn10Warning",
+]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = [
+    "spark: marks tests that require a local PySpark + Delta session (needs a JVM)",
+    "fabric: marks tests that require the Fabric runtime (notebookutils)",
+]
+
+# ── Pyright ──────────────────────────────────────────────────────────────
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
+include = ["src"]
+exclude = ["build", "dist", ".venv"]
+venvPath = "."
+venv = ".venv"
+reportMissingImports = "error"
+reportMissingTypeStubs = false
+reportMissingModuleSource = false
+
+# ── Coverage ─────────────────────────────────────────────────────────────
+[tool.coverage.run]
+source = ["fabric_utils"]
+omit = ["src/fabric_utils/_version.py"]

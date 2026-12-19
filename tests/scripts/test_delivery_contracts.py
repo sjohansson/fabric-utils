@@ -1,0 +1,141 @@
+"""Contract tests for the delivery workflows, the test-runner notebook and pyproject."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import tomllib
+import types
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _read(rel: str) -> str:
+    return (ROOT / rel).read_text(encoding='utf-8')
+
+
+def _last_notebook_cell() -> str:
+    nb = json.loads(_read('reference-notebooks/test-runner.ipynb'))
+    return ''.join(nb['cells'][-1]['source'])
+
+
+def _run_last_cell(monkeypatch, *, success: bool):
+    exits: list[str] = []
+
+    class Contract:
+        def __init__(self, ok: bool) -> None:
+            self.ok_flag = ok
+
+        @classmethod
+        def ok(cls, **_kw):
+            return cls(True)
+
+        @classmethod
+        def fail(cls, *_a, **_kw):
+            return cls(False)
+
+        def exit_base64(self):
+            exits.append('exit')
+
+        def to_json(self, **_kw):
+            return '{}'
+
+    module = types.ModuleType('fabric_utils.nb_contract')
+    module.NotebookResultContract = Contract  # type: ignore[attr-defined]
+    module.NotebookRowCounts = lambda **kw: kw  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, 'fabric_utils.nb_contract', module)
+    report = types.SimpleNamespace(
+        to_contract_dict=lambda: {
+            'success': success,
+            'counts': {},
+            'error': None if success else '2 failed',
+            'extras': {},
+        }
+    )
+    exec(compile(_last_notebook_cell(), 'cell', 'exec'), {'report': report})
+    return exits
+
+
+def test_test_runner_notebook_raises_when_tests_fail(monkeypatch):
+    with pytest.raises(RuntimeError, match='2 failed'):
+        _run_last_cell(monkeypatch, success=False)
+
+
+def test_test_runner_notebook_exits_cleanly_on_success(monkeypatch):
+    assert _run_last_cell(monkeypatch, success=True) == ['exit']
+
+
+def test_ci_is_reusable_and_release_requires_it():
+    assert 'workflow_call' in _read('.github/workflows/ci.yml')
+    release = _read('.github/workflows/release.yml')
+    assert 'uses: ./.github/workflows/ci.yml' in release
+    build = release.split('  build:', 1)[1].split('\n  release:', 1)[0]
+    assert re.search(r'needs:\s*ci\b', build)
+
+
+def test_release_build_does_not_use_pretend_version():
+    release = _read('.github/workflows/release.yml')
+    assert not re.search(r'^\s+SETUPTOOLS_SCM_PRETEND_VERSION:', release, re.M)
+    assert 'git describe --tags --exact-match' in release
+
+
+def test_release_deploy_switch_and_permissions_are_scoped():
+    release = _read('.github/workflows/release.yml')
+    deploy_job = release.split('\n  deploy:', 1)[1]
+    release_job = release.split('\n  release:', 1)[1].split('\n  deploy:', 1)[0]
+    assert re.search(r'^permissions:\n  contents: read$', release, re.M)
+    assert "if: vars.DEPLOY_ON_RELEASE == 'true'" in deploy_job
+    assert "if: 'false'" not in deploy_job
+    assert re.search(r'^    permissions:\n      contents: write$', release_job, re.M)
+
+
+def test_ci_uses_project_ruff_pin_and_coverage_gate():
+    ci = _read('.github/workflows/ci.yml')
+    pyproject = tomllib.loads(_read('pyproject.toml'))
+    ruff_pin = next(item for item in pyproject['project']['optional-dependencies']['dev'] if item.startswith('ruff'))
+    # The exact version is Renovate's to bump; the contract is that it is pinned and that CI reads it from here.
+    assert re.fullmatch(r'ruff==\d+\.\d+\.\d+', ruff_pin), f'ruff must be pinned exactly, got {ruff_pin!r}'
+    assert 'tomllib.load' in ci and 'optional-dependencies' in ci
+    assert 'COVERAGE_GATE: "80"' in ci
+    assert 'Renovate keeps them current' in ci
+
+
+def test_py_typed_is_in_package_data_and_committed():
+    pyproject = tomllib.loads(_read('pyproject.toml'))
+    assert (ROOT / 'src' / 'fabric_utils' / 'py.typed').is_file()
+    assert 'py.typed' in pyproject['tool']['setuptools']['package-data']['fabric_utils']
+
+
+def test_deploy_mints_fabric_tokens_from_github_oidc_not_az():
+    deploy = _read('.github/workflows/deploy.yml')
+    assert 'az account get-access-token' not in deploy
+    assert '--refresh-token-with-az' not in deploy
+    assert 'FABRIC_TOKEN' not in deploy
+    assert re.search(r'^permissions:\n(?:  .*\n)*?  id-token: write', deploy, re.M)
+    assert deploy.count('deploy_environment.py --token-from-github-oidc') == 2
+    assert deploy.count('AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}') == 2
+    assert deploy.count('AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}') == 2
+    # azure/login stays only because the OneLake upload action uses az for a storage token.
+    assert 'azure/login@' in deploy
+    assert 'uses: ./.github/actions/upload-to-onelake' in deploy
+
+
+def test_deploy_environment_names_are_validated_and_not_interpolated_into_scripts():
+    deploy = _read('.github/workflows/deploy.yml')
+    assert 'gsub("^\\\\s+|\\\\s+$"; "")' in deploy
+    assert "tr -d ' '" not in deploy
+    assert 'jq -e \'all(.[]; test("^[A-Za-z0-9_-]+$"))\'' in deploy
+    assert 'ENVIRONMENT_NAME: ${{ matrix.environment }}' in deploy
+    run_blocks = re.findall(r'(?m)^        run: \|\n((?:          .*\n)*)', deploy)
+    assert run_blocks
+    assert all('${{ matrix.environment }}' not in block for block in run_blocks)
+
+
+def test_setuptools_supports_spdx_license_strings():
+    match = re.search(r'"setuptools>=(\d+)', _read('pyproject.toml'))
+    assert match
+    assert int(match.group(1)) >= 77

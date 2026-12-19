@@ -1,0 +1,171 @@
+# Release — triggered by pushing a version tag (vX.Y.Z) that points at a commit on main.
+#
+# Flow
+#   0. ci       call ci.yml (lint, pyright, non-Spark and Spark tests) for the tagged SHA; nothing
+#               below runs unless it succeeds
+#   1. build    resolve the version from the tag, extract the CHANGELOG section (fails if missing),
+#               build the wheel from a full-history checkout WITHOUT SETUPTOOLS_SCM_PRETEND_VERSION so the
+#               scm-derived version is independently asserted to equal the tag, build fabric_utils_tests.zip,
+#               install the wheel into a clean venv and assert fabric_utils.__version__ == tag version
+#   2. release  create the GitHub Release with the wheel, the tests ZIP and SHA256SUMS
+#   3. deploy   call deploy.yml (reusable) to roll the wheel out to the dev/test/prod Fabric
+#               Environments. Runs only when the repository variable DEPLOY_ON_RELEASE is 'true'. deploy.yml is *called* rather than triggered by `release: published`
+#               because releases created with GITHUB_TOKEN never fire that event (GitHub's
+#               anti-recursion rule) and this repository deliberately uses no PAT.
+#
+# Tagging: scripts/release.ps1 on main picks the next version, moves the [Unreleased] notes in CHANGELOG.md to
+# "## [X.Y.Z] - YYYY-MM-DD", commits and tags vX.Y.Z; then git push --atomic origin main vX.Y.Z (or -Push).
+# By hand: write that section, merge to main, git tag vX.Y.Z <merge-commit> && git push origin vX.Y.Z
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  ci:
+    name: CI gate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build & verify
+    needs: ci
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      wheel: ${{ steps.version.outputs.wheel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version from tag
+        id: version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' is not of the form vX.Y.Z"
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "wheel=fabric_utils-${VERSION}-py3-none-any.whl" >> "$GITHUB_OUTPUT"
+          echo "Releasing version $VERSION"
+
+      - name: Verify the tag points at a commit on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag ${GITHUB_REF_NAME} ($GITHUB_SHA) is not reachable from origin/main. Tag the merge commit on main."
+            exit 1
+          fi
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Extract CHANGELOG section
+        run: |
+          python scripts/changelog_section.py extract "${{ steps.version.outputs.version }}" --output release-notes.md
+          echo "Release notes:"
+          cat release-notes.md
+
+      - name: Install build tooling
+        run: python -m pip install --quiet "build>=1.2"
+
+      - name: Build wheel (version derived by setuptools-scm from the tag, no override)
+        run: |
+          unset SETUPTOOLS_SCM_PRETEND_VERSION
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git describe --tags --exact-match)" = "$GITHUB_REF_NAME"
+          python -m build --wheel --outdir dist
+          ls -l dist
+          test -f "dist/${{ steps.version.outputs.wheel }}"
+
+      - name: Build tests ZIP
+        run: python scripts/build_tests_zip.py --output dist/fabric_utils_tests.zip
+
+      - name: Verify wheel installs in a clean venv and reports the tag version
+        run: |
+          python -m venv "$RUNNER_TEMP/verify"
+          "$RUNNER_TEMP/verify/bin/python" -m pip install --quiet "dist/${{ steps.version.outputs.wheel }}"
+          python -c "import sys, zipfile; names = zipfile.ZipFile(sys.argv[1]).namelist(); assert 'fabric_utils/py.typed' in names" dist/*.whl
+          cd "$RUNNER_TEMP"
+          INSTALLED=$("$RUNNER_TEMP/verify/bin/python" -c "import fabric_utils; print(fabric_utils.__version__)")
+          echo "installed fabric_utils.__version__ = $INSTALLED"
+          if [ "$INSTALLED" != "${{ steps.version.outputs.version }}" ]; then
+            echo "::error::Installed version '$INSTALLED' does not match tag version '${{ steps.version.outputs.version }}'"
+            exit 1
+          fi
+          "$RUNNER_TEMP/verify/bin/python" -c "import fabric_utils.autorun, fabric_utils.nb_contract, fabric_utils.metadata_conventions"
+
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum *.whl fabric_utils_tests.zip | tee SHA256SUMS.txt
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-artifacts
+          path: |
+            dist/${{ steps.version.outputs.wheel }}
+            dist/fabric_utils_tests.zip
+            dist/SHA256SUMS.txt
+            release-notes.md
+          retention-days: 90
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-artifacts
+          path: .
+
+      - name: Create release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body_path: release-notes.md
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            dist/${{ needs.build.outputs.wheel }}
+            dist/fabric_utils_tests.zip
+            dist/SHA256SUMS.txt
+
+  deploy:
+    name: Deploy
+    needs: [build, release]
+    # Off until the repository variable DEPLOY_ON_RELEASE is set to 'true' (Settings > Secrets and variables >
+    # Actions > Variables). While it is unset the job is skipped; deploy.yml can still be run by hand.
+    if: vars.DEPLOY_ON_RELEASE == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit

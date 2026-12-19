@@ -1,0 +1,67 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "GitHub Actions (digest-pinned): one PR for all non-major bumps",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "groupName": "github-actions"
+    },
+    {
+      "description": "GitHub Actions major bumps: one PR, kept apart from routine bumps",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "github-actions (major)"
+    },
+    {
+      "description": "Dev and build tooling",
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": [
+        "build",
+        "nox",
+        "pyright",
+        "pytest",
+        "pytest-cov",
+        "ruff",
+        "setuptools",
+        "setuptools-scm"
+      ],
+      "groupName": "python dev tooling"
+    },
+    {
+      "description": "Runtime dependencies (core + keyvault extra): non-major bumps together",
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": [
+        "azure-identity",
+        "azure-keyvault-secrets",
+        "pandas",
+        "pyodbc",
+        "python-dateutil",
+        "requests",
+        "sqlalchemy"
+      ],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "python runtime dependencies"
+    },
+    {
+      "description": "pyspark and delta-spark are pinned to Fabric Runtime 2.0 and must move together; only on manual approval from the Dependency Dashboard",
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": ["pyspark", "delta-spark"],
+      "groupName": "spark (Fabric Runtime 2.0)",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Python is fixed by Fabric Runtime 2.0 (3.13): never update it (setup-python python-version, requires-python)",
+      "matchDepNames": ["python"],
+      "enabled": false
+    },
+    {
+      "description": "Java JDK versions (setup-java) are fixed by Fabric Runtime 2.0",
+      "matchDatasources": ["java-version"],
+      "enabled": false
+    }
+  ]
+}

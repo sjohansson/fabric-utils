@@ -1,0 +1,87 @@
+# Composite action: upload one file to a Lakehouse Files folder via the OneLake DFS API.
+#
+# Used only for fabric_utils_tests.zip (the library itself ships as a wheel in a Fabric
+# Environment). Expects azure/login to have run so `az account get-access-token` works.
+#
+# ADLS Gen2-compatible calls:
+#   PUT   <dir>?resource=directory        ensure the folder exists (201 created / 409 exists)
+#   PUT   <file>?resource=file            create (or truncate) the file
+#   PATCH <file>?action=append&position=0 upload the body
+#   PATCH <file>?action=flush&position=N  commit
+name: Upload to OneLake
+description: Upload a local file to a Fabric Lakehouse Files folder via the OneLake DFS REST API.
+
+inputs:
+  onelake-directory-url:
+    description: >
+      Target folder, e.g. https://onelake.dfs.fabric.microsoft.com/<workspaceId>/<lakehouseId>/Files/python
+      (workspace and lakehouse may be GUIDs or names; a name needs the ".Lakehouse" suffix).
+    required: true
+  local-file:
+    description: Path to the local file to upload.
+    required: true
+  target-name:
+    description: File name in the target folder (defaults to the local file name).
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Upload
+      shell: bash
+      env:
+        DIR_URL: ${{ inputs.onelake-directory-url }}
+        LOCAL_FILE: ${{ inputs.local-file }}
+        TARGET_NAME: ${{ inputs.target-name }}
+      run: |
+        set -euo pipefail
+        API_VERSION="2023-11-03"
+
+        if [ -z "$DIR_URL" ]; then
+          echo "::error::onelake-directory-url is empty (set the FABRIC_TESTS_LAKEHOUSE_PATH environment variable)"
+          exit 1
+        fi
+        if [ ! -f "$LOCAL_FILE" ]; then
+          echo "::error::local file not found: $LOCAL_FILE"
+          exit 1
+        fi
+
+        TOKEN=$(az account get-access-token --resource https://storage.azure.com --query accessToken -o tsv)
+        if [ -z "$TOKEN" ]; then
+          echo "::error::failed to acquire a OneLake (storage) access token"
+          exit 1
+        fi
+        echo "::add-mask::$TOKEN"
+
+        DIR_URL="${DIR_URL%/}"
+        NAME="${TARGET_NAME:-$(basename "$LOCAL_FILE")}"
+        FILE_URL="${DIR_URL}/${NAME}"
+        SIZE=$(stat -c%s "$LOCAL_FILE")
+        AUTH=(-H "Authorization: Bearer $TOKEN" -H "x-ms-version: $API_VERSION")
+
+        call() {  # call <expected codes regex> <curl args...>
+          local expected="$1"; shift
+          local body; body=$(mktemp)
+          local code; code=$(curl -sS -o "$body" -w '%{http_code}' "${AUTH[@]}" "$@")
+          if [[ ! "$code" =~ ^($expected)$ ]]; then
+            echo "::error::OneLake request failed (HTTP $code): $*"
+            cat "$body" >&2
+            rm -f "$body"
+            exit 1
+          fi
+          rm -f "$body"
+        }
+
+        echo "Ensuring folder exists: $DIR_URL"
+        call "201|409" -X PUT "${DIR_URL}?resource=directory" -H "Content-Length: 0"
+
+        echo "Creating $FILE_URL"
+        call "201" -X PUT "${FILE_URL}?resource=file" -H "Content-Length: 0"
+
+        echo "Uploading $LOCAL_FILE ($SIZE bytes)"
+        call "202" -X PATCH "${FILE_URL}?action=append&position=0" \
+          -H "Content-Type: application/octet-stream" --data-binary "@${LOCAL_FILE}"
+
+        call "200" -X PATCH "${FILE_URL}?action=flush&position=${SIZE}" -H "Content-Length: 0"
+        echo "Uploaded ${NAME} to ${DIR_URL}"
