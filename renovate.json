@@ -1,7 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    ":maintainLockFilesWeekly"
   ],
   "packageRules": [
     {
@@ -17,17 +18,16 @@
       "groupName": "github-actions (major)"
     },
     {
-      "description": "Dev and build tooling",
+      "description": "Dev and build tooling (dependency groups and build-system.requires; versions are pinned in uv.lock)",
       "matchDatasources": ["pypi"],
       "matchPackageNames": [
-        "build",
         "nox",
-        "pyright",
         "pytest",
         "pytest-cov",
         "ruff",
         "setuptools",
-        "setuptools-scm"
+        "setuptools-scm",
+        "ty"
       ],
       "groupName": "python dev tooling"
     },
@@ -54,7 +54,7 @@
       "dependencyDashboardApproval": true
     },
     {
-      "description": "Python is fixed by Fabric Runtime 2.0 (3.13): never update it (setup-python python-version, requires-python)",
+      "description": "Python is fixed by Fabric Runtime 2.0 (3.13): never update it (.python-version, requires-python)",
       "matchDepNames": ["python"],
       "enabled": false
     },

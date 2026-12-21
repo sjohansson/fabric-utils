@@ -4,15 +4,16 @@
       "file": ".github/copilot-commit-message.instructions.md"
     }
   ],
-  // Interpreter: VS Code resolves the workspace .venv on every platform
+  // Interpreter: uv creates the workspace .venv (`uv sync`); VS Code resolves it on every platform
   // (.venv/bin/python on Linux/macOS, .venv/Scripts/python.exe on Windows).
   "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
   "python.terminal.activateEnvironment": true,
   "python.testing.pytestEnabled": true,
   "python.testing.pytestArgs": ["tests"],
   "python.testing.unittestEnabled": false,
-  // Pylance / language server
-  "python.analysis.diagnosticMode": "workspace",
+  // Language server: the ty extension (astral-sh.ty) gives completions and the same diagnostics as
+  // `uv run ty check`, so the Python extension's own language server is off.
+  "python.languageServer": "None",
   // Editor
   "editor.rulers": [80,120],
   "[python]": {
@@ -52,7 +53,7 @@
     "notebookutils",
     "onelake",
     "pyodbc",
-    "pyright",
+    "pyproject",
     "pyspark",
     "vorder"
   ]
