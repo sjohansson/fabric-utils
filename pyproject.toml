@@ -46,17 +46,25 @@ spark = [
     "delta-spark==4.2.0",
 ]
 keyvault = ["azure-keyvault-secrets>=4.8"]
-dev = [
-    "fabric-utils[spark,keyvault]",
-    "pytest>=8.0",
+
+# Development tooling lives in dependency groups (PEP 735), not extras: groups are not published in the wheel
+# metadata. `uv sync` installs the default `dev` group; uv.lock pins every version for local work and CI.
+[dependency-groups]
+lint = ["ruff>=0.17.8"]
+typecheck = ["ty>=1.5"]
+test = [
+    "pytest>=9.0",  # the filterwarnings entry names PytestRemovedIn10Warning, new in 9.0
     "pytest-cov>=5.0",
-    "pyright>=1.1.390",
-    "ruff==0.17.8",
+]
+dev = [
+    { include-group = "lint" },
+    { include-group = "typecheck" },
+    { include-group = "test" },
+    "fabric-utils[spark,keyvault]",
     "nox>=2024.4",
-    "build>=1.2",
 ]
 # The Fabric CLI (fab) that scripts/deploy_workspace.py drives. Kept out of dev so CI and the WSL Spark
-# venv do not install it; scripts/setup.ps1 installs ".[dev,deploy]" into .venv.
+# venv do not install it; `uv sync --group deploy` adds it and scripts/setup.ps1 does that for .venv.
 deploy = ["ms-fabric-cli>=1.9,<2"]
 
 [project.urls]
@@ -81,6 +89,12 @@ version_file = "src/fabric_utils/_version.py"
 tag_regex = "^v(?P<version>\\d+\\.\\d+\\.\\d+)$"
 fallback_version = "0.0.0"
 
+# ── uv ───────────────────────────────────────────────────────────────────
+# uv.lock is committed. `uv sync` creates .venv with the Python in .python-version (3.13, Fabric Runtime 2.0);
+# CI runs `uv sync --locked`, which fails when the lock no longer matches this file.
+[tool.uv]
+required-version = ">=0.14"
+
 # ── Ruff ─────────────────────────────────────────────────────────────────
 [tool.ruff]
 target-version = "py312"  # the floor, so 3.13-only syntax is caught
@@ -98,10 +112,21 @@ select = [
     "UP",  # pyupgrade (modern Python syntax)
     "B",   # flake8-bugbear
     "SIM", # flake8-simplify
-    "TCH", # flake8-type-checking (move imports behind TYPE_CHECKING)
+    "TC",  # flake8-type-checking (move imports behind TYPE_CHECKING)
     "RUF", # ruff-specific rules
     "D",   # pydocstyle — docstring presence, formatting, and quote style
     "T20", # flake8-print — no print() in library code (use logging / utils.print)
+    "C4",  # flake8-comprehensions
+    "FA",  # flake8-future-annotations
+    "FLY", # flynt (f-strings over str.join / format)
+    "FURB", # refurb
+    "G",   # flake8-logging-format (lazy %-style logging arguments)
+    "ICN", # flake8-import-conventions (pandas as pd, ...)
+    "LOG", # flake8-logging
+    "PGH", # pygrep-hooks (blanket noqa / type: ignore)
+    "RSE", # flake8-raise
+    "SLOT", # flake8-slots
+    "YTT", # flake8-2020 (sys.version misuse)
 ]
 ignore = [
     "N812",  # lowercase-imported-as-non-lowercase (F, T, W aliases are conventional in PySpark)
@@ -124,13 +149,15 @@ convention = "numpy"
 
 [tool.ruff.lint.isort]
 known-first-party = ["fabric_utils"]
+required-imports = ["from __future__ import annotations"]
 
 [tool.ruff.format]
 quote-style = "single"
 
 # ── Pytest ───────────────────────────────────────────────────────────────
 [tool.pytest.ini_options]
-addopts = "-q --strict-markers"
+addopts = "-q --strict-markers --strict-config"
+xfail_strict = true
 filterwarnings = [
     "default",
     "error::DeprecationWarning:fabric_utils",
@@ -144,17 +171,16 @@ markers = [
     "fabric: marks tests that require the Fabric runtime (notebookutils)",
 ]
 
-# ── Pyright ──────────────────────────────────────────────────────────────
-[tool.pyright]
-pythonVersion = "3.12"
-typeCheckingMode = "basic"
-include = ["src"]
-exclude = ["build", "dist", ".venv"]
-venvPath = "."
-venv = ".venv"
-reportMissingImports = "error"
-reportMissingTypeStubs = false
-reportMissingModuleSource = false
+# ── ty ───────────────────────────────────────────────────────────────────
+# `ty check` reads the paths from here: the library, the delivery scripts and noxfile.py. Tests are not checked.
+[tool.ty.environment]
+python-version = "3.12"  # the floor, so 3.13-only APIs are caught
+
+[tool.ty.src]
+include = ["src", "scripts", "noxfile.py"]
+
+[tool.ty.terminal]
+error-on-warning = true
 
 # ── Coverage ─────────────────────────────────────────────────────────────
 [tool.coverage.run]

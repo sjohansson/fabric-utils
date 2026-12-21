@@ -412,7 +412,7 @@ def test_find_fab_reports_how_to_install_the_cli(monkeypatch, tmp_path):
     monkeypatch.setattr(dw.sys, 'executable', str(tmp_path / 'python'))
     monkeypatch.setattr(dw.shutil, 'which', lambda _name: None)
 
-    with pytest.raises(dw.FabError, match=r'pip install -e "\.\[dev,deploy\]"'):
+    with pytest.raises(dw.FabError, match='uv sync --group deploy'):
         dw.find_fab()
 
 
@@ -470,9 +470,12 @@ def test_every_reference_notebook_is_a_valid_import_source(tmp_path):
         assert staged['metadata']['dependencies']['environment']['environmentId'] == ENV
 
 
-def test_deploy_extra_pins_the_fabric_cli_and_stays_out_of_core_and_dev():
-    project = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['project']
-    extras = project['optional-dependencies']
+def test_deploy_group_pins_the_fabric_cli_and_stays_out_of_core_and_dev():
+    pyproject = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+    project = pyproject['project']
+    groups = pyproject['dependency-groups']
+    extras = [item for extra in project['optional-dependencies'].values() for item in extra]
+    others = [item for name, group in groups.items() if name != 'deploy' for item in group]
 
-    assert [item for item in extras['deploy'] if item.startswith('ms-fabric-cli')]
-    assert not [item for item in [*project['dependencies'], *extras['dev']] if 'fabric-cli' in item]
+    assert [item for item in groups['deploy'] if item.startswith('ms-fabric-cli')]
+    assert not [item for item in [*project['dependencies'], *extras, *others] if 'fabric-cli' in str(item)]

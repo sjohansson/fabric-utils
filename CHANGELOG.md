@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**: the wheel no longer declares the `dev` and `deploy` extras. They held development tooling only, which now lives in dependency groups in `pyproject.toml` and is installed from `uv.lock` with `uv sync` (`uv run --group deploy` adds the Fabric CLI). The `spark` and `keyvault` extras are unchanged.
+
 ## [0.1.0] - 2026-12-19
 
 First public release. It targets Microsoft Fabric Runtime 2.0 (Spark 4.1.1, Delta Lake 4.2, Python 3.13); the
