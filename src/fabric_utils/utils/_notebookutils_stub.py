@@ -37,7 +37,10 @@ import os
 import re
 import sys
 from collections.abc import Iterator, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import builtins
 
 IS_FABRIC_UTILS_STUB = True
 
@@ -173,7 +176,7 @@ class _LakehouseAccessor:
         self,
         workspaceId: str | None = None,  # noqa: N803 - Fabric API
         maxResults: int = 1000,  # noqa: N803 - Fabric API
-    ) -> list[Any]:
+    ) -> builtins.list[Any]:
         raise RuntimeError(_MISSING_MESSAGE + f' Requested workspace: {workspaceId!r}.' + _LAKEHOUSE_HINT)
 
     def listTables(  # noqa: N802 - mirror Fabric API
@@ -181,7 +184,7 @@ class _LakehouseAccessor:
         lakehouse: str | None = None,
         workspaceId: str | None = None,  # noqa: N803 - Fabric API
         maxResults: int = 1000,  # noqa: N803 - Fabric API
-    ) -> list[Any]:
+    ) -> builtins.list[Any]:
         raise RuntimeError(_MISSING_MESSAGE + f' Requested tables of lakehouse: {lakehouse!r}.' + _LAKEHOUSE_HINT)
 
 

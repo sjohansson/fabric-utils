@@ -157,7 +157,7 @@ class Result[T]:
             if self.exception is not None:
                 raise self.exception
             raise RuntimeError(self.error_message or 'Operation failed')
-        return self.data  # type: ignore[return-value]
+        return cast('T', self.data)
 
     def unwrap(self) -> T:
         """Return the data payload or raise on failure.
