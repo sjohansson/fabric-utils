@@ -31,7 +31,7 @@ classifiers = [
 # feature or fix the library needs. See "Dependency policy" in specs/architecture.md.
 dependencies = [
     "azure-identity>=1.17",      # Direct and Key Vault credentials (direct_interface.connection, utils.keyvault)
-    "pandas>=2.2",               # re-exported as `pd` by common_imports
+    "pandas>=2.2.1",             # re-exported as `pd` by common_imports; 2.2.0 warns on import without pyarrow
     "pyodbc>=5.0",               # Direct connections (direct_interface.connection)
     "python-dateutil>=2.8",      # `relativedelta` re-exported by common_imports
     "requests>=2.31",            # OneLake table API fallback (lakehouse.catalog)
@@ -46,17 +46,25 @@ spark = [
     "delta-spark==4.2.0",
 ]
 keyvault = ["azure-keyvault-secrets>=4.8"]
-dev = [
-    "fabric-utils[spark,keyvault]",
-    "pytest>=8.0",
+
+# Development tooling lives in dependency groups (PEP 735), not extras: groups are not published in the wheel
+# metadata. `uv sync` installs the default `dev` group; uv.lock pins every version for local work and CI.
+[dependency-groups]
+lint = ["ruff>=0.17.8"]
+typecheck = ["ty>=1.5"]
+test = [
+    "pytest>=9.0",  # the filterwarnings entry names PytestRemovedIn10Warning, new in 9.0
     "pytest-cov>=5.0",
-    "pyright>=1.1.390",
-    "ruff==0.17.8",
+]
+dev = [
+    { include-group = "lint" },
+    { include-group = "typecheck" },
+    { include-group = "test" },
+    "fabric-utils[spark,keyvault]",
     "nox>=2024.4",
-    "build>=1.2",
 ]
 # The Fabric CLI (fab) that scripts/deploy_workspace.py drives. Kept out of dev so CI and the WSL Spark
-# venv do not install it; scripts/setup.ps1 installs ".[dev,deploy]" into .venv.
+# venv do not install it; `uv sync --group deploy` adds it and scripts/setup.ps1 does that for .venv.
 deploy = ["ms-fabric-cli>=1.9,<2"]
 
 [project.urls]
@@ -81,6 +89,25 @@ version_file = "src/fabric_utils/_version.py"
 tag_regex = "^v(?P<version>\\d+\\.\\d+\\.\\d+)$"
 fallback_version = "0.0.0"
 
+# ── uv ───────────────────────────────────────────────────────────────────
+# uv.lock is committed. `uv sync` creates .venv with the Python in .python-version (3.13, Fabric Runtime 2.0);
+# CI runs `uv sync --locked`, which fails when the lock no longer matches this file.
+[tool.uv]
+required-version = ">=0.14"
+# Development and CI test against the versions in the Fabric Runtime 2.0 image, not the newest on PyPI.
+# These pins shape uv.lock only; the wheel keeps the ranges in [project.dependencies]. They mirror the
+# "Dependency policy" table in specs/architecture.md: change both when Microsoft publishes a new inventory.
+# Renovate never updates these packages (renovate.json); keep its list in step with this one.
+constraint-dependencies = [
+    "azure-identity==1.25.3",
+    "azure-keyvault-secrets==4.11.0",
+    "pandas==2.3.3",
+    "pyodbc==5.3.0",
+    "python-dateutil==2.9.0.post0",
+    "requests==2.34.2",
+    "sqlalchemy==2.0.51",
+]
+
 # ── Ruff ─────────────────────────────────────────────────────────────────
 [tool.ruff]
 target-version = "py312"  # the floor, so 3.13-only syntax is caught
@@ -98,10 +125,21 @@ select = [
     "UP",  # pyupgrade (modern Python syntax)
     "B",   # flake8-bugbear
     "SIM", # flake8-simplify
-    "TCH", # flake8-type-checking (move imports behind TYPE_CHECKING)
+    "TC",  # flake8-type-checking (move imports behind TYPE_CHECKING)
     "RUF", # ruff-specific rules
     "D",   # pydocstyle — docstring presence, formatting, and quote style
     "T20", # flake8-print — no print() in library code (use logging / utils.print)
+    "C4",  # flake8-comprehensions
+    "FA",  # flake8-future-annotations
+    "FLY", # flynt (f-strings over str.join / format)
+    "FURB", # refurb
+    "G",   # flake8-logging-format (lazy %-style logging arguments)
+    "ICN", # flake8-import-conventions (pandas as pd, ...)
+    "LOG", # flake8-logging
+    "PGH", # pygrep-hooks (blanket noqa / type: ignore)
+    "RSE", # flake8-raise
+    "SLOT", # flake8-slots
+    "YTT", # flake8-2020 (sys.version misuse)
 ]
 ignore = [
     "N812",  # lowercase-imported-as-non-lowercase (F, T, W aliases are conventional in PySpark)
@@ -124,18 +162,23 @@ convention = "numpy"
 
 [tool.ruff.lint.isort]
 known-first-party = ["fabric_utils"]
+required-imports = ["from __future__ import annotations"]
 
 [tool.ruff.format]
 quote-style = "single"
 
 # ── Pytest ───────────────────────────────────────────────────────────────
 [tool.pytest.ini_options]
-addopts = "-q --strict-markers"
+addopts = "-q --strict-markers --strict-config"
+xfail_strict = true
 filterwarnings = [
     "default",
     "error::DeprecationWarning:fabric_utils",
     "error::FutureWarning:fabric_utils",
     "ignore::pytest.PytestRemovedIn10Warning",
+    # PySpark leaves the local socket of every collect() to the garbage collector (pyspark.util._load_from_socket:
+    # "The socket will be automatically closed when garbage-collected"), which is one ResourceWarning per action.
+    "ignore:unclosed <socket.socket:ResourceWarning",
 ]
 pythonpath = ["src"]
 testpaths = ["tests"]
@@ -144,17 +187,16 @@ markers = [
     "fabric: marks tests that require the Fabric runtime (notebookutils)",
 ]
 
-# ── Pyright ──────────────────────────────────────────────────────────────
-[tool.pyright]
-pythonVersion = "3.12"
-typeCheckingMode = "basic"
-include = ["src"]
-exclude = ["build", "dist", ".venv"]
-venvPath = "."
-venv = ".venv"
-reportMissingImports = "error"
-reportMissingTypeStubs = false
-reportMissingModuleSource = false
+# ── ty ───────────────────────────────────────────────────────────────────
+# `ty check` reads the paths from here: the library, the delivery scripts and noxfile.py. Tests are not checked.
+[tool.ty.environment]
+python-version = "3.12"  # the floor, so 3.13-only APIs are caught
+
+[tool.ty.src]
+include = ["src", "scripts", "noxfile.py"]
+
+[tool.ty.terminal]
+error-on-warning = true
 
 # ── Coverage ─────────────────────────────────────────────────────────────
 [tool.coverage.run]

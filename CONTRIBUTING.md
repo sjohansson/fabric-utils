@@ -11,16 +11,20 @@ commits). They apply to people and to coding agents alike. This page is the shor
 
 ## Set up
 
-You need Python 3.13. The Spark tests also need Java 21 and Linux, macOS or WSL.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/). It installs Python 3.13, creates `.venv`
+and installs the versions pinned in `uv.lock`. The Spark tests also need Java 21 and Linux, macOS or WSL.
 
 ```sh
-python -m venv .venv
-.venv/Scripts/python -m pip install -e ".[dev]"   # .venv/bin/python on Linux and macOS
+uv sync
 ```
 
-On Windows, `scripts/setup.ps1` does the same and installs what is missing; see [docs/delivery.md](docs/delivery.md).
-Add the `deploy` extra (`".[dev,deploy]"`, which `setup.ps1` installs) for the Fabric CLI if you want to deploy a
-local build to a workspace with `scripts/deploy_workspace.py`.
+Run every tool through `uv run` (`uv run nox`, `uv run pytest`), or activate `.venv`. On Windows,
+`scripts/setup.ps1` does the same and installs what is missing; see [docs/delivery.md](docs/delivery.md).
+To deploy a local build to a workspace, run `scripts/deploy_workspace.py` with `uv run --group deploy`: the `deploy`
+dependency group holds the Fabric CLI, and `setup.ps1` installs it too.
+
+When you change a dependency in `pyproject.toml`, run `uv lock` and commit `uv.lock` with it. To run the checks on
+every commit, install the hooks once with `uvx pre-commit install`.
 
 ## Before you open a pull request
 
@@ -28,8 +32,8 @@ local build to a workspace with `scripts/deploy_workspace.py`.
 2. Run the gate. All of it must pass:
 
    ```sh
-   nox                    # ruff check, ruff format --check, pyright src, and the tests that need no JVM
-   nox -s tests_spark     # when you changed patterns/, lakehouse/ or utils/frames.py
+   uv run nox                    # ruff check, ruff format --check, ty check, and the tests that need no JVM
+   uv run nox -s tests_spark     # when you changed patterns/, lakehouse/ or utils/frames.py
    ```
 
 3. Add tests. Every fixed defect gets a regression test that is named after it. Use a mock for anything that is not
@@ -39,8 +43,8 @@ local build to a workspace with `scripts/deploy_workspace.py`.
 5. Regenerate the tables when you changed `autorun.FEATURES`, `spark_settings.SETTINGS` or `MetadataConfig`:
 
    ```sh
-   python scripts/docs_tables.py --write README.md
-   python scripts/docs_tables.py --write specs/conventions.md
+   uv run python scripts/docs_tables.py --write README.md
+   uv run python scripts/docs_tables.py --write specs/conventions.md
    ```
 
 6. Write the commit subject as a [Conventional Commit](AGENTS.md#commits-and-changelog): under 72 characters,

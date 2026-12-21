@@ -198,7 +198,9 @@ def test_the_medallion_batch_id_is_in_the_parameter_cell() -> None:
     """Regression: ``BATCH_ID`` sat in an untagged cell, so a pipeline parameter could not override it."""
     nb = json.loads((NOTEBOOK_DIR / 'walkthrough-medallion.ipynb').read_text(encoding='utf-8'))
     assigning = [
-        c for c in nb['cells'] if c['cell_type'] == 'code' and re.search(r'^BATCH_ID\s*=', ''.join(c['source']), re.M)
+        c
+        for c in nb['cells']
+        if c['cell_type'] == 'code' and re.search(r'^BATCH_ID\s*=', ''.join(c['source']), re.MULTILINE)
     ]
     assert len(assigning) == 1
     assert 'parameters' in assigning[0]['metadata'].get('tags', [])

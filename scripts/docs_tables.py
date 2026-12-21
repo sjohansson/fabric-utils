@@ -30,6 +30,10 @@ import importlib
 import re
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / 'src'
@@ -133,7 +137,7 @@ def _cell(text: str) -> str:
     return text.replace('|', '\\|').replace('\n', ' ')
 
 
-def _table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+def _table(header: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
     lines = [
         '| ' + ' | '.join(header) + ' |',
         '| ' + ' | '.join('---' for _ in header) + ' |',
@@ -179,7 +183,7 @@ def spark_settings_table() -> str:
 def _group_of(field_name: str) -> str:
     group = ''
     names = [f.name for f in _metadata_fields()]
-    start_index = {start: label for start, label in METADATA_GROUPS}
+    start_index = dict(METADATA_GROUPS)
     for name in names:
         if name in start_index:
             group = start_index[name]

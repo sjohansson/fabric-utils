@@ -1,15 +1,15 @@
 """nox sessions for fabric-utils.
 
-Sessions run in the *current* interpreter (``venv_backend='none'``): create a virtual
-environment, ``pip install -e ".[dev]"`` once, then ``python -m nox -s <session>``.
-This keeps the heavy pyspark/delta install out of per-session virtualenvs.
+Sessions run in the *current* interpreter (``venv_backend='none'``), which is the project
+environment that uv manages: ``uv sync`` once, then ``uv run nox -s <session>``. This keeps the
+heavy pyspark/delta install out of per-session virtualenvs and every tool on its uv.lock version.
 
-    nox -l                 list sessions
-    nox                    lint + typecheck + tests (the default gates)
-    nox -s tests_spark     full suite including Spark tests (needs Java 21, Linux/WSL/macOS)
-    nox -s build           wheel + tests ZIP into dist/
-    nox -s deploy_env -- deploy --workspace-id ... --environment-id ... --wheel dist/x.whl
-    nox -s deploy_workspace -- --workspace NAME --capacity CAPACITY
+    uv run nox -l                 list sessions
+    uv run nox                    lint + typecheck + tests (the default gates)
+    uv run nox -s tests_spark     full suite including Spark tests (needs Java 21, Linux/WSL/macOS)
+    uv run nox -s build           wheel + tests ZIP into dist/
+    uv run nox -s deploy_env -- deploy --workspace-id ... --environment-id ... --wheel dist/x.whl
+    uv run --group deploy nox -s deploy_workspace -- --workspace NAME --capacity CAPACITY
 """
 
 from __future__ import annotations
@@ -31,9 +31,9 @@ SPARK_HELP = """
 Spark-marked tests need PySpark 4.1 + Delta 4.2 on a JVM (Java 21) and cannot run natively on
 Windows without HADOOP_HOME/winutils. Run them under Linux, macOS or WSL instead, e.g.:
 
-    # inside WSL (Ubuntu) with Temurin/OpenJDK 21 and a venv that has ".[dev]" installed
+    # inside WSL (Ubuntu) with Temurin/OpenJDK 21 and uv
     export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
-    FABRIC_UTILS_REQUIRE_SPARK=1 python -m pytest
+    FABRIC_UTILS_REQUIRE_SPARK=1 uv run pytest
 
     # or from Windows, delegating to a WSL helper script (see scripts/spark-test.sh)
     MSYS_NO_PATHCONV=1 wsl -d Ubuntu -- bash /mnt/<drive>/<path-to-repo>/scripts/spark-test.sh -q
@@ -42,9 +42,9 @@ CI runs the Spark suite on ubuntu-latest with actions/setup-java (Temurin 21).
 """
 
 
-def _python(session: nox.Session, *args: str, **kwargs: object) -> None:
+def _python(session: nox.Session, *args: str, env: dict[str, str] | None = None) -> None:
     """Run ``python -m <args>`` with the interpreter that is running nox."""
-    session.run(sys.executable, '-m', *args, **kwargs)  # type: ignore[arg-type]
+    session.run(sys.executable, '-m', *args, env=env)
 
 
 @nox.session
@@ -63,8 +63,8 @@ def format(session: nox.Session) -> None:
 
 @nox.session
 def typecheck(session: nox.Session) -> None:
-    """Pyright over src/ (configuration in pyproject.toml)."""
-    _python(session, 'pyright', 'src')
+    """Ty over src/, scripts/ and noxfile.py (paths and configuration in pyproject.toml)."""
+    _python(session, 'ty', 'check')
 
 
 @nox.session
@@ -97,7 +97,7 @@ def build(session: nox.Session) -> None:
         env['SETUPTOOLS_SCM_PRETEND_VERSION'] = args[args.index('--version') + 1]
     if DIST.exists():
         shutil.rmtree(DIST)
-    _python(session, 'build', '--wheel', '--outdir', str(DIST), env=env)
+    session.run('uv', 'build', '--wheel', '--out-dir', str(DIST), env=env, external=True)
     session.run(sys.executable, 'scripts/build_tests_zip.py', '--output', str(DIST / 'fabric_utils_tests.zip'))
     for path in sorted(DIST.iterdir()):
         session.log(f'{path.name}  ({path.stat().st_size} bytes)')
@@ -122,7 +122,7 @@ def deploy_workspace(session: nox.Session) -> None:
     """Set up a Fabric workspace by hand with the Fabric CLI: ``nox -s deploy_workspace -- --workspace NAME``.
 
     Creates the workspace, lakehouse and Environment when missing, then uploads the wheel and tests ZIP from
-    dist/ and imports the reference notebooks. Needs the deploy extra (``pip install -e ".[dev,deploy]"``)
+    dist/ and imports the reference notebooks. Needs the deploy group (``uv sync --group deploy``)
     and ``fab auth login``. See scripts/deploy_workspace.py --help.
     """
     if not session.posargs:

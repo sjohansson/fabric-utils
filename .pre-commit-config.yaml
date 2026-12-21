@@ -1,0 +1,30 @@
+# Optional local hooks. Install once with: uvx pre-commit install
+# Every hook runs through uv, so each tool is the version pinned in uv.lock and a hook cannot disagree with
+# `uv run nox` or CI. Run all of them by hand with: uvx pre-commit run --all-files
+repos:
+  - repo: local
+    hooks:
+      - id: uv-lock
+        name: uv lock --check (uv.lock matches pyproject.toml)
+        entry: uv lock --check
+        language: system
+        files: ^(pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen ruff check --force-exclude --fix --exit-non-zero-on-fix
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --frozen ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ty
+        name: ty check
+        entry: uv run --frozen ty check
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false

@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**: the wheel no longer declares the `dev` and `deploy` extras. They held development tooling only, which now lives in dependency groups in `pyproject.toml` and is installed from `uv.lock` with `uv sync` (`uv run --group deploy` adds the Fabric CLI). The `spark` and `keyvault` extras are unchanged.
+- The `pandas` floor is 2.2.1 (was 2.2). pandas 2.2.0 emits a `DeprecationWarning` on import when `pyarrow` is not installed. Fabric Runtime 2.0 ships 2.3.3, so Environments are unaffected.
+
 ## [0.1.0] - 2026-12-19
 
 First public release. It targets Microsoft Fabric Runtime 2.0 (Spark 4.1.1, Delta Lake 4.2, Python 3.13); the

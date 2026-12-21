@@ -6,42 +6,49 @@ This file is the single source of truth for coding agents. `CLAUDE.md` and `.git
 
 ## Commands
 
+The toolchain is Astral's: [uv](https://docs.astral.sh/uv/) manages Python, the environment and the lock file, ruff
+lints and formats, ty type-checks. Install uv first; it installs everything else.
+
 ```sh
-# Install for development (Windows: python -m venv .venv && .venv/Scripts/python -m pip install -e ".[dev]")
-pip install -e ".[dev]"
+# Install for development: creates .venv with Python 3.13 (.python-version) and installs the versions in uv.lock
+uv sync
 
 # Lint + format (must pass before any PR; tests are linted too)
-ruff check src tests scripts noxfile.py
-ruff format --check src tests scripts noxfile.py
+uv run ruff check src tests scripts noxfile.py
+uv run ruff format --check src tests scripts noxfile.py
 
-# Type check (must pass, 0 errors)
-pyright src
+# Type check (must pass, 0 diagnostics; pyproject.toml lists the paths: src, scripts, noxfile.py)
+uv run ty check
 
 # Tests without Spark (~5s)
-python -m pytest
+uv run pytest
 
 # Spark-marked tests need Java 21 + Linux/WSL (Windows lacks winutils). CI runs them with
 # FABRIC_UTILS_REQUIRE_SPARK=1 so a missing JVM fails instead of silently skipping.
 # scripts/spark-test.sh serialises runs with flock (concurrent runs queue, they do not hang); run one at a time.
-# It expects, inside WSL, a Python 3.13 venv at ~/fu-venv (editable install with the dev extra) and JDK 21 at ~/jdk21.
+# It expects, inside WSL, JDK 21 at ~/jdk21 and a Python 3.13 venv at ~/fu-venv, built from the lock with
+# `UV_PROJECT_ENVIRONMENT=~/fu-venv uv sync --locked` (scripts/setup.ps1 provisions both).
 # The first run downloads the Delta jars (minutes). Run specific files rather than the whole suite.
 # From Git Bash (MSYS_NO_PATHCONV=1 stops /mnt/c/... being rewritten):
 MSYS_NO_PATHCONV=1 wsl -d Ubuntu -- bash /mnt/c/<path-to-repo>/scripts/spark-test.sh tests/unit/<file> -q -p no:cacheprovider
 
 # Task runner (same sessions CI uses)
-nox -l
+uv run nox -l
+
+# Change a dependency: edit pyproject.toml (or `uv add <pkg>` / `uv add --group dev <pkg>`), then commit uv.lock too
+uv lock
 
 # Regenerate the tables in README.md / specs/conventions.md after changing autorun.FEATURES, spark_settings.SETTINGS
 # or MetadataConfig (tests/scripts/test_docs_tables.py fails while they are stale)
-python scripts/docs_tables.py --write README.md
-python scripts/docs_tables.py --write specs/conventions.md
+uv run python scripts/docs_tables.py --write README.md
+uv run python scripts/docs_tables.py --write specs/conventions.md
 
 # Build wheel
-python -m build --wheel
+uv build --wheel
 
-# Manual deploy of the local build to a Fabric workspace with the Fabric CLI (needs the deploy extra and `fab auth login`;
-# creates the workspace, lakehouse and Environment when missing; --dry-run changes nothing)
-python scripts/deploy_workspace.py --workspace <name> --capacity <capacity>
+# Manual deploy of the local build to a Fabric workspace with the Fabric CLI (`--group deploy` installs it; needs
+# `fab auth login`; creates the workspace, lakehouse and Environment when missing; --dry-run changes nothing)
+uv run --group deploy python scripts/deploy_workspace.py --workspace <name> --capacity <capacity>
 
 # Verified wheel for manual upload to a Fabric Environment (Windows; installs missing prereqs)
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1 [-SkipTests]
@@ -51,7 +58,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1 [-SkipTests]
 
 Work is not done until every item that applies holds:
 
-- `nox` passes (default sessions `lint`, `typecheck`, `tests`; `nox -s format` rewrites files).
+- `uv run nox` passes (default sessions `lint`, `typecheck`, `tests`; `uv run nox -s format` rewrites files).
+- A change to the dependencies in `pyproject.toml` comes with the regenerated `uv.lock` (`uv lock`). CI installs with `--locked` and fails on a stale lock.
 - The Spark suite passes for changes under `patterns/`, `lakehouse/` or `utils/frames.py`.
 - A confirmed defect has a regression test named after it.
 - A user-facing change has an entry under `## [Unreleased]` in `CHANGELOG.md`.
@@ -73,7 +81,7 @@ Work is not done until every item that applies holds:
 
 ## Code conventions
 
-- **Python 3.12 is the syntax floor** (`X | Y`, PEP 695 generics, `datetime.UTC`, `zoneinfo`); ruff `target-version` and pyright `pythonVersion` are 3.12 so 3.13-only syntax and APIs are caught, and CI runs the non-Spark suite on 3.12. Develop on 3.13. Single quotes; 120-char lines (ruff format).
+- **Python 3.12 is the syntax floor** (`X | Y`, PEP 695 generics, `datetime.UTC`, `zoneinfo`); ruff `target-version` and ty `python-version` are 3.12 so 3.13-only syntax and APIs are caught, and CI runs the non-Spark suite on 3.12. Develop on 3.13. Single quotes; 120-char lines (ruff format).
 - **Docstrings on all public functions**, numpy convention (ruff D rules).
 - **`from __future__ import annotations`** at the top of every module; type-only imports behind `if TYPE_CHECKING:`.
 - **No `print()` in library code** (ruff T20). Use `logging.getLogger(__name__)`; notebook-facing rendering lives in `utils/print.py`.
@@ -84,10 +92,13 @@ Work is not done until every item that applies holds:
 ## Dependency rules
 
 - **`pyspark` and `delta-spark` are the `spark` extra only** (pinned to Runtime 2.0: `pyspark==4.1.1`, `delta-spark==4.2.0`; delta-spark 4.2 requires pyspark ≤ 4.1.1). Never add them to core dependencies.
+- **uv is the only installer.** `uv.lock` is committed, and local work, the scripts and CI install from it (`uv sync --locked`). Never add `pip install`, `python -m venv` or `actions/setup-python` to a script, workflow or document. The lock pins development only: the wheel keeps the ranges in `[project.dependencies]`.
+- **Development tooling lives in `[dependency-groups]`** (`lint`, `typecheck`, `test`, the default `dev` that includes them, and `deploy`), not in extras. Extras (`spark`, `keyvault`) are for users of the wheel.
+- **The build backend stays setuptools with setuptools-scm**, because the version comes from git tags and `uv_build` cannot derive one. `uv build` drives it.
 - **Core dependencies stay minimal** (`azure-identity`, `pandas`, `pyodbc`, `python-dateutil`, `requests`, `sqlalchemy`). The Environment resolves them from PyPI at publish time.
 - **`zoneinfo.ZoneInfo` is the timezone API**; never reintroduce `pytz`. Human-readable times use `MetadataConfig.display_timezone`.
 - Optional extra: `keyvault` (`azure-keyvault-secrets`).
-- **The Fabric CLI (`ms-fabric-cli`) is the `deploy` extra only.** It is a tool for `scripts/deploy_workspace.py`, not a library dependency: nothing under `src/` imports it, and it stays out of `dev` so CI and the WSL Spark venv do not install it.
+- **The Fabric CLI (`ms-fabric-cli`) is the `deploy` dependency group only.** It is a tool for `scripts/deploy_workspace.py`, not a library dependency: nothing under `src/` imports it, and it stays out of `dev` so CI and the WSL Spark venv do not install it. A plain `uv sync` removes it again; `uv run --group deploy ...` puts it back.
 
 ## Testing
 
@@ -119,7 +130,7 @@ Version comes from git tags via setuptools-scm (`git tag v0.3.0` → `0.3.0`; fa
 
 Flow: PR → CI → merge → `scripts/release.ps1` on `main` (picks the version, turns `[Unreleased]` into `[X.Y.Z] - date`, commits `chore: release vX.Y.Z` and tags; `-DryRun` previews) → push `main` and the tag in one atomic push (`-Push`, or `git push --atomic origin main vX.Y.Z`) → `release.yml` re-runs CI on the tagged commit, builds the wheel and the GitHub Release from the matching `CHANGELOG.md` section → `release.yml` calls `deploy.yml` as a reusable workflow (a release created with `GITHUB_TOKEN` does not fire `release: published`), which uploads the wheel to the Fabric Environment per GitHub Environment (dev/test/prod) and publishes it. `deploy.yml` also has `workflow_dispatch` with a tag input for redeploys.
 
-Local task runner: `nox -l` lists lint, format, typecheck, tests, tests_spark, build, deploy_env, deploy_workspace, changelog_check. `scripts/deploy_workspace.py` is the manual path: it drives the Fabric CLI to set up a workspace and deploy the local build, and CI never runs it. Delivery scripts live in `scripts/` (Python, plus the Windows helpers `setup.ps1`, `build.ps1` and `release.ps1`), reference notebooks in `reference-notebooks/`. `README.md` documents the delivery setup (`.github/`, `scripts/`, `noxfile.py`, `reference-notebooks/`) in full.
+Local task runner: `uv run nox -l` lists lint, format, typecheck, tests, tests_spark, build, deploy_env, deploy_workspace, changelog_check. `scripts/deploy_workspace.py` is the manual path: it drives the Fabric CLI to set up a workspace and deploy the local build, and CI never runs it. Delivery scripts live in `scripts/` (Python, plus the Windows helpers `setup.ps1`, `build.ps1` and `release.ps1`), reference notebooks in `reference-notebooks/`. `README.md` documents the delivery setup (`.github/`, `scripts/`, `noxfile.py`, `reference-notebooks/`) in full.
 
 ## Further reading
 
