@@ -6,13 +6,15 @@
 .DESCRIPTION
     Safe to re-run from any directory. The script checks every prerequisite first and installs or
     repairs whatever is missing, so a fresh Windows machine with only PowerShell gets a working wheel.
+    uv does the Python work: it finds or installs Python, creates the environments and runs the build.
 
       1. Preflight     repo layout, git, environment variables that silently change a build
-      2. Python 3.13   finds one (py launcher, PATH, uv) or installs it (uv, then winget)
-      3. Build tools   a private venv with "build" and the build-system requirements of
-                       pyproject.toml, in %LOCALAPPDATA%\fabric-utils (it never touches .venv)
-      4. Gates         ruff, pyright and the non-Spark unit tests in .venv, the same nox
-                       sessions CI runs; .venv is created if it is missing (skip with -SkipTests)
+      2. uv, Python    finds uv or installs it with winget; uv then finds Python 3.13 or installs it
+      3. Build tools   a private venv with the build-system requirements of pyproject.toml,
+                       in %LOCALAPPDATA%\fabric-utils (it never touches .venv)
+      4. Gates         ruff, ty and the non-Spark unit tests in .venv, the same nox sessions CI
+                       runs; "uv sync --locked" brings .venv in line with uv.lock first (skip
+                       with -SkipTests)
       5. Version       vX.Y.Z when HEAD is exactly on a release tag with a clean tree, otherwise a
                        unique X.Y.Z.devYYYYMMDDHHMMSS so each manual upload is distinguishable
       6. Build         removes stale setuptools output, then builds the wheel into a staging folder
@@ -45,7 +47,8 @@
     offline: the install pulls the runtime dependencies from PyPI.
 
 .PARAMETER NoInstall
-    Never install Python or packages system-wide (no uv or winget); fail with a fix instead.
+    Never install uv or Python and leave .venv as it is (no winget, no Python download, no uv sync);
+    fail with a fix instead.
 
 .PARAMETER Clean
     Delete and rebuild the private build-tools venv before building.
@@ -92,13 +95,14 @@ if (-not $OutDir) {
 }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 
-# Child processes inherit these, and each one changes what gets built or where pip installs.
-$scrubbedVariables = @('PIP_PREFIX', 'PIP_TARGET', 'PIP_USER', 'PYTHONHOME', 'PYTHONPATH', 'PYTHONSTARTUP')
+# Child processes inherit these, and each one changes what gets built or where uv installs.
+$scrubbedVariables = @('PYTHONHOME', 'PYTHONPATH', 'PYTHONSTARTUP', 'UV_PROJECT_ENVIRONMENT', 'UV_PYTHON')
 $forcedVariables = [ordered]@{
-    PIP_DISABLE_PIP_VERSION_CHECK = '1'
-    PIP_NO_INPUT                  = '1'
-    PYTHONDONTWRITEBYTECODE       = '1'  # keeps __pycache__ out of src
-    PYTHONUTF8                    = '1'  # file reads do not depend on the Windows code page
+    PYTHONDONTWRITEBYTECODE = '1'  # keeps __pycache__ out of src
+    PYTHONUTF8              = '1'  # file reads do not depend on the Windows code page
+}
+if ($NoInstall) {
+    $forcedVariables['UV_PYTHON_DOWNLOADS'] = 'never'
 }
 
 # Python side of the checks. ASCII only; written to a temp file and run with -I so neither the
@@ -500,7 +504,37 @@ function Initialize-Preflight {
     $script:gitHead = $head
 }
 
-# -- 2. Python 3.13 ------------------------------------------------------------
+# -- 2. uv and Python 3.13 -----------------------------------------------------
+function Find-Uv {
+    if (Test-Command 'uv') {
+        return $true
+    }
+    # The uv installer puts uv here and adds the folder to PATH only for new terminals.
+    $localBin = Join-Path $env:USERPROFILE '.local\bin'
+    if (Test-Path -LiteralPath (Join-Path $localBin 'uv.exe')) {
+        $env:Path = "$localBin;$env:Path"
+        return $true
+    }
+    return $false
+}
+
+function Initialize-Uv {
+    Write-Section 'uv'
+    if (-not (Find-Uv) -and -not $NoInstall -and (Test-Command 'winget')) {
+        Write-Line 'STEP' 'installing uv with winget (per user, no admin rights needed)'
+        $installed = Invoke-Capture 'winget' @('install', '--id', 'astral-sh.uv', '--exact', '--silent',
+            '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        if ($installed.Code -ne 0) {
+            Write-Tail $installed.Output 10
+        }
+        Update-SessionPath
+    }
+    if (-not (Find-Uv)) {
+        Stop-Build 'uv is not installed' 'winget install --id astral-sh.uv (or https://docs.astral.sh/uv/getting-started/installation/), then re-run'
+    }
+    Write-Line 'OK' (Invoke-Capture 'uv' @('--version')).Output.Trim()
+}
+
 function Get-PythonInfo([string]$File, [string[]]$Prefix = @()) {
     $probe = "import sys; print(sys.version_info[0], sys.version_info[1], getattr(sys, '_base_executable', sys.executable))"
     $result = Invoke-Capture $File (@($Prefix) + @('-I', '-c', $probe))
@@ -516,33 +550,12 @@ function Test-TargetPython($Info) {
 }
 
 function Find-Python {
-    $launchers = @('py.exe', (Join-Path $env:LOCALAPPDATA 'Programs\Python\Launcher\py.exe'), (Join-Path $env:WINDIR 'py.exe'))
-    foreach ($launcher in $launchers) {
-        if ($launcher -and ((Test-Command $launcher) -or (Test-Path -LiteralPath $launcher))) {
-            $info = Get-PythonInfo $launcher @("-3.$pythonMinor")
-            if (Test-TargetPython $info) {
-                return $info.Path
-            }
-        }
-    }
-    $candidates = @('python.exe', 'python3.exe', "python3.$pythonMinor.exe",
-        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python3$pythonMinor\python.exe"),
-        (Join-Path $env:ProgramFiles "Python3$pythonMinor\python.exe"))
-    foreach ($candidate in $candidates) {
-        if ($candidate -and ((Test-Command $candidate) -or (Test-Path -LiteralPath $candidate))) {
-            $info = Get-PythonInfo $candidate
-            if (Test-TargetPython $info) {
-                return $info.Path
-            }
-        }
-    }
-    if (Test-Command 'uv') {
-        $found = Invoke-Capture 'uv' @('python', 'find', '--no-project', "3.$pythonMinor")
-        if ($found.Code -eq 0) {
-            $info = Get-PythonInfo ($found.Output -split "`n" | Select-Object -Last 1).Trim()
-            if (Test-TargetPython $info) {
-                return $info.Path
-            }
+    # uv searches its own managed installs, the py launcher registry and PATH.
+    $found = Invoke-Capture 'uv' @('python', 'find', '--no-project', "3.$pythonMinor")
+    if ($found.Code -eq 0) {
+        $info = Get-PythonInfo ($found.Output -split "`n" | Select-Object -Last 1).Trim()
+        if (Test-TargetPython $info) {
+            return $info.Path
         }
     }
     return $null
@@ -552,27 +565,15 @@ function Initialize-Python {
     Write-Section "Python 3.$pythonMinor"
     $python = Find-Python
     if (-not $python -and -not $NoInstall) {
-        if (Test-Command 'uv') {
-            Write-Line 'STEP' "no Python 3.$pythonMinor found; installing it with uv"
-            $installed = Invoke-Capture 'uv' @('python', 'install', "3.$pythonMinor")
-            if ($installed.Code -ne 0) {
-                Write-Tail $installed.Output 10
-            }
-            $python = Find-Python
+        Write-Line 'STEP' "no Python 3.$pythonMinor found; installing it with uv"
+        $installed = Invoke-Capture 'uv' @('python', 'install', "3.$pythonMinor")
+        if ($installed.Code -ne 0) {
+            Write-Tail $installed.Output 10
         }
-        if (-not $python -and (Test-Command 'winget')) {
-            Write-Line 'STEP' "installing Python 3.$pythonMinor with winget (per user, no admin rights needed)"
-            $installed = Invoke-Capture 'winget' @('install', '--id', "Python.Python.3.$pythonMinor", '--exact', '--scope', 'user',
-                '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
-            if ($installed.Code -ne 0) {
-                Write-Tail $installed.Output 10
-            }
-            Update-SessionPath
-            $python = Find-Python
-        }
+        $python = Find-Python
     }
     if (-not $python) {
-        Stop-Build "no Python 3.$pythonMinor found" "winget install --id Python.Python.3.$pythonMinor (or https://www.python.org/downloads/), then re-run"
+        Stop-Build "no Python 3.$pythonMinor found" "uv python install 3.$pythonMinor, then re-run"
     }
     Write-Line 'OK' "using $python"
     return $python
@@ -595,60 +596,42 @@ function Initialize-BuildTools([string]$BasePython) {
     if (-not (Test-Path -LiteralPath $toolsVenv)) {
         Write-Line 'STEP' "creating $toolsVenv"
         New-Item -ItemType Directory -Force -Path $toolsHome | Out-Null
-        $created = Invoke-Capture $BasePython @('-m', 'venv', $toolsVenv)
+        $created = Invoke-Capture 'uv' @('venv', '--quiet', '--no-project', '--python', $BasePython, $toolsVenv)
         if ($created.Code -ne 0 -or -not (Test-Path -LiteralPath $toolsPython)) {
             Write-Tail $created.Output
-            Stop-Build 'could not create the build-tools venv' "Check that $BasePython has the venv module, or reinstall Python 3.$pythonMinor"
-        }
-    }
-    $pip = Invoke-Capture $toolsPython @('-I', '-m', 'pip', '--version')
-    if ($pip.Code -ne 0) {
-        Write-Line 'STEP' 'pip is missing from the build-tools venv; restoring it with ensurepip'
-        $ensure = Invoke-Capture $toolsPython @('-I', '-m', 'ensurepip', '--upgrade')
-        if ($ensure.Code -ne 0) {
-            Write-Tail $ensure.Output
-            Stop-Build 'pip is not available in the build-tools venv' 'Re-run with -Clean'
+            Stop-Build 'could not create the build-tools venv' 'See the uv error above'
         }
     }
 
     $requires = @((Invoke-Helper $BasePython @('requires', '--root', $repoRoot) 'could not read build-system.requires from pyproject.toml').requires)
-    $packages = @('pip>=24', 'build>=1.2', 'packaging>=24') + $requires
+    $packages = @('packaging>=24') + $requires
     Write-Line 'STEP' "installing $($packages -join ', ')"
-    # Without --upgrade pip never contacts the index once everything is satisfied, so re-runs work offline.
-    $install = Invoke-Capture $toolsPython (@('-I', '-m', 'pip', 'install', '--quiet') + $packages)
+    # Without --upgrade uv never contacts the index once everything is satisfied, so re-runs work offline.
+    $install = Invoke-Capture 'uv' (@('pip', 'install', '--quiet', '--python', $toolsPython) + $packages)
     if ($install.Code -ne 0) {
         Write-Tail $install.Output
-        Stop-Build 'could not install the build tools' 'Check network access to pypi.org (or your pip index), then re-run; -Clean rebuilds the venv'
+        Stop-Build 'could not install the build tools' 'Check network access to pypi.org (or your package index), then re-run; -Clean rebuilds the venv'
     }
-    $versions = Invoke-Capture $toolsPython @('-I', '-c', "import importlib.metadata as m; print(', '.join(f'{p} {m.version(p)}' for p in ('build', 'setuptools', 'setuptools-scm')))")
+    $versions = Invoke-Capture $toolsPython @('-I', '-c', "import importlib.metadata as m; print(', '.join(f'{p} {m.version(p)}' for p in ('setuptools', 'setuptools-scm')))")
     Write-Line 'OK' "build tools ready ($($versions.Output.Trim()))"
 }
 
 # -- 4. Gates ------------------------------------------------------------------
-function Invoke-Gates([string]$BasePython) {
+function Invoke-Gates {
     Write-Section 'Gates (lint, typecheck, unit tests)'
-    $devInfo = if (Test-Path -LiteralPath $devVenvPython) { Get-PythonInfo $devVenvPython } else { $null }
-    if ((Test-Path (Join-Path $repoRoot '.venv')) -and -not (Test-TargetPython $devInfo)) {
-        Stop-Build '.venv exists but has no working Python 3.13' 'Run scripts\setup.ps1 -Recreate -SkipWsl, or build with -SkipTests'
-    }
-    if (-not $devInfo) {
-        Write-Line 'STEP' 'creating .venv for the test run'
-        $created = Invoke-Capture $BasePython @('-m', 'venv', (Join-Path $repoRoot '.venv'))
-        if ($created.Code -ne 0) {
-            Write-Tail $created.Output
-            Stop-Build 'could not create .venv' 'Build with -SkipTests, or run scripts\setup.ps1 -SkipWsl'
+    if ($NoInstall) {
+        $hasTools = (Test-Path -LiteralPath $devVenvPython) -and
+            (Invoke-Capture $devVenvPython @('-I', '-c', 'import nox, pytest, ruff, ty')).Code -eq 0
+        if (-not $hasTools) {
+            Stop-Build '.venv is missing or lacks the dev tools and -NoInstall is set' 'Run uv sync, or build with -SkipTests'
         }
-    }
-    $hasNox = (Invoke-Capture $devVenvPython @('-I', '-c', 'import nox, pytest, ruff, pyright')).Code -eq 0
-    if (-not $hasNox -or -not $devInfo) {
-        if ($NoInstall) {
-            Stop-Build '.venv lacks the dev tools and -NoInstall is set' 'Run scripts\setup.ps1 -SkipWsl, or build with -SkipTests'
-        }
-        Write-Line 'STEP' 'installing ".[dev]" into .venv (minutes on the first run: PySpark is a large download)'
-        $install = Invoke-Capture $devVenvPython @('-I', '-m', 'pip', 'install', '--quiet', '-e', "$repoRoot[dev]")
-        if ($install.Code -ne 0) {
-            Write-Tail $install.Output
-            Stop-Build 'pip install -e ".[dev]" failed' 'Fix the pip error above, or build with -SkipTests'
+    } else {
+        Write-Line 'STEP' 'uv sync --locked (minutes on the first run: PySpark is a large download)'
+        # --inexact leaves packages from other groups in place, such as the Fabric CLI that setup.ps1 installs.
+        $sync = Invoke-Capture 'uv' @('sync', '--quiet', '--locked', '--inexact', '--project', $repoRoot)
+        if ($sync.Code -ne 0 -or -not (Test-Path -LiteralPath $devVenvPython)) {
+            Write-Tail $sync.Output
+            Stop-Build 'uv sync --locked failed' 'Fix the uv error above (uv lock when uv.lock is out of date), or build with -SkipTests'
         }
     }
     foreach ($session in 'lint', 'typecheck', 'tests') {
@@ -656,7 +639,7 @@ function Invoke-Gates([string]$BasePython) {
         $gate = Invoke-Capture $devVenvPython @('-m', 'nox', '-s', $session)
         if ($gate.Code -ne 0) {
             Write-Tail $gate.Output 40
-            Stop-Build "nox -s $session failed; the wheel was not built" "Fix the failures (.venv\Scripts\python -m nox -s $session), or build with -SkipTests"
+            Stop-Build "nox -s $session failed; the wheel was not built" "Fix the failures (uv run nox -s $session), or build with -SkipTests"
         }
         $summary = ''
         if ($gate.Output -match '(?m)^\s*=*\s*(\d+ passed[^=\r\n]*)') {
@@ -698,9 +681,9 @@ function Invoke-Build {
     $env:SETUPTOOLS_SCM_PRETEND_VERSION_FOR_FABRIC_UTILS = $resolved
     Push-Location $repoRoot
     try {
-        # --no-isolation uses the build-tools venv, which already satisfies build-system.requires,
+        # --no-build-isolation uses the build-tools venv, which already satisfies build-system.requires,
         # so the build does not download setuptools again and works offline after the first run.
-        $built = Invoke-Capture $toolsPython @('-I', '-m', 'build', '--wheel', '--no-isolation', '--outdir', $stage, $repoRoot)
+        $built = Invoke-Capture 'uv' @('build', '--wheel', '--no-build-isolation', '--python', $toolsPython, '--out-dir', $stage, $repoRoot)
     } finally {
         Pop-Location
         Remove-Item Env:SETUPTOOLS_SCM_PRETEND_VERSION_FOR_FABRIC_UTILS -ErrorAction SilentlyContinue
@@ -711,7 +694,7 @@ function Invoke-Build {
     $wheels = @(Get-ChildItem -LiteralPath $stage -Filter '*.whl' -ErrorAction SilentlyContinue)
     if ($built.Code -ne 0 -or $wheels.Count -ne 1) {
         Write-Tail $built.Output 40
-        Stop-Build 'python -m build --wheel failed' 'See the build output above; re-run with -Clean if the build tools look broken'
+        Stop-Build 'uv build --wheel failed' 'See the build output above; re-run with -Clean if the build tools look broken'
     }
     Write-Line 'OK' "built $($wheels[0].Name)"
     return [pscustomobject]@{ Version = $resolved; Wheel = $wheels[0] }
@@ -729,22 +712,22 @@ function Test-Wheel($Build, [string]$BasePython) {
     $verifyVenv = Join-Path $work 'verify-venv'
     $verifyPython = Join-Path $verifyVenv 'Scripts\python.exe'
     Write-Line 'STEP' 'installing the wheel and its runtime dependencies into a clean venv'
-    $created = Invoke-Capture $BasePython @('-m', 'venv', $verifyVenv)
+    $created = Invoke-Capture 'uv' @('venv', '--quiet', '--no-project', '--python', $BasePython, $verifyVenv)
     if ($created.Code -ne 0) {
         Write-Tail $created.Output
         Stop-Build 'could not create the verification venv'
     }
-    $install = Invoke-Capture $verifyPython @('-I', '-m', 'pip', 'install', '--quiet', $Build.Wheel.FullName)
+    $install = Invoke-Capture 'uv' @('pip', 'install', '--quiet', '--python', $verifyPython, $Build.Wheel.FullName)
     if ($install.Code -ne 0) {
         Write-Tail $install.Output
         Stop-Build 'the wheel does not install with its dependencies' 'Check network access to pypi.org; use -SkipVerify to build offline'
     }
-    $check = Invoke-Capture $verifyPython @('-I', '-m', 'pip', 'check')
+    $check = Invoke-Capture 'uv' @('pip', 'check', '--python', $verifyPython)
     if ($check.Code -ne 0) {
         Write-Tail $check.Output
-        Stop-Build 'pip check found conflicting dependencies after installing the wheel'
+        Stop-Build 'uv pip check found conflicting dependencies after installing the wheel'
     }
-    Write-Line 'OK' 'installs with its runtime dependencies; pip check is clean'
+    Write-Line 'OK' 'installs with its runtime dependencies; uv pip check is clean'
     Push-Location $work
     try {
         [void](Invoke-Helper $verifyPython @('smoke', '--root', $repoRoot, '--version', $Build.Version) 'the installed wheel failed its import checks')
@@ -797,13 +780,14 @@ try {
     [IO.File]::WriteAllText($helperPath, $helperSource.Replace("`r`n", "`n"), [Text.UTF8Encoding]::new($false))
 
     Initialize-Preflight
+    Initialize-Uv
     $basePython = Initialize-Python
     Initialize-BuildTools $basePython
     if ($SkipTests) {
         Write-Section 'Gates (lint, typecheck, unit tests)'
         Write-Line 'WARN' 'skipped (-SkipTests); the code in this wheel was not tested'
     } else {
-        Invoke-Gates $basePython
+        Invoke-Gates
     }
     $build = Invoke-Build
     Test-Wheel $build $basePython

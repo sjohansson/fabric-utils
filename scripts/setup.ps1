@@ -8,7 +8,8 @@
 
       1. Repository   git checkout, runner script line endings, long paths, OneDrive
       2. Shell        execution policy, environment variables that silently change behaviour
-      3. Python       creates .venv, installs ".[dev,deploy]", verifies the Runtime 2.0 pins
+      3. Python       finds or installs uv, runs "uv sync --locked --group deploy" (uv installs Python
+                      3.13 and creates .venv from uv.lock), verifies the Runtime 2.0 pins
       4. Tooling      VS Code extensions the workspace depends on, ODBC driver, the Fabric CLI, optional CLIs
       5. Gates        nox lint, typecheck and tests, plus a wheel build
       6. Spark (WSL)  provisions ~/fu-venv and ~/jdk21, then runs a live Spark + Delta smoke test
@@ -82,22 +83,21 @@ $fuExitCode = & {
         'charliermarsh.ruff', # [python] default formatter in .vscode/settings.json
         'DavidAnson.vscode-markdownlint', # [markdown] default formatter
         'ms-python.debugpy', # .vscode/launch.json
-        'ms-python.python', # interpreter, test explorer, ${command:python.interpreterPath} in tasks
-        'ms-python.vscode-pylance'
+        'ms-python.python', # interpreter, test explorer
+        'astral-sh.ty' # language server and type checker (python.languageServer is None in settings.json)
     )
     # Each of these changes how the toolchain behaves without any visible error at the point of use.
     $suspectVariables = [ordered]@{
         FABRIC_UTILS_REQUIRE_SPARK     = 'turns the Spark tests that Windows must skip into strict xfails'
         HADOOP_HOME                    = 'makes tests/conftest.py attempt native Spark on Windows instead of skipping'
-        PIP_PREFIX                     = 'redirects pip installs out of the virtual environment'
-        PIP_TARGET                     = 'redirects pip installs out of the virtual environment'
-        PIP_USER                       = 'redirects pip installs out of the virtual environment'
         PYSPARK_DRIVER_PYTHON          = 'pins the Spark driver to another interpreter'
         PYSPARK_PYTHON                 = 'pins Spark workers to another interpreter'
         PYTHONHOME                     = 'breaks virtual environments'
         PYTHONPATH                     = 'can shadow the installed packages'
         SETUPTOOLS_SCM_PRETEND_VERSION = 'overrides the version derived from git tags'
         SPARK_HOME                     = 'makes PySpark use that install instead of the pinned wheel'
+        UV_PROJECT_ENVIRONMENT         = 'makes uv sync and uv run use an environment other than .venv'
+        UV_PYTHON                      = 'overrides the Python version in .python-version'
     }
 
     # Shared by the Windows and WSL environments. Prints LEVEL|message|fix lines; argv[1] is the repo root,
@@ -278,16 +278,18 @@ if [ "$jdk_ok" = 1 ]; then
   fi
 fi
 
-# -- Python 3.13 virtual environment --
+# -- Python 3.13 virtual environment, synced from uv.lock --
 if [ "$RECREATE" = 1 ] && [ "$CHECK_ONLY" != 1 ]; then
   report STEP 'removing ~/fu-venv'
   rm -rf "$VENV"
 fi
-if [ "$(venv_minor)" != 3.13 ]; then
-  if [ "$CHECK_ONLY" = 1 ]; then
+if [ "$CHECK_ONLY" = 1 ]; then
+  if [ "$(venv_minor)" != 3.13 ]; then
     report FAIL '~/fu-venv is missing or is not Python 3.13' 'Run setup without -CheckOnly'
     exit 0
-  elif [ -e "$VENV" ]; then
+  fi
+else
+  if [ -e "$VENV" ] && [ "$(venv_minor)" != 3.13 ]; then
     report FAIL '~/fu-venv exists but is not a working Python 3.13 venv' 'Run setup with -Recreate'
     exit 0
   fi
@@ -295,34 +297,25 @@ if [ "$(venv_minor)" != 3.13 ]; then
     report FAIL 'could not install uv' 'Install it by hand: https://docs.astral.sh/uv/'
     exit 0
   fi
-  report STEP 'creating ~/fu-venv with Python 3.13'
-  if ! uv venv --quiet --python 3.13 --seed "$VENV"; then
-    report FAIL 'could not create ~/fu-venv' 'See the uv error above'
+  # UV_PROJECT_ENVIRONMENT keeps this Linux environment out of the repo, where .venv is the Windows one.
+  report STEP 'uv sync --locked into ~/fu-venv (minutes on the first run)'
+  if ! UV_PROJECT_ENVIRONMENT="$VENV" uv sync --quiet --locked --project "$REPO"; then
+    report FAIL 'uv sync --locked into ~/fu-venv failed' 'See the uv error above; uv self update when uv is too old'
     exit 0
   fi
 fi
 report OK "$("$VENV/bin/python" --version) in ~/fu-venv"
 
-if [ "$CHECK_ONLY" != 1 ]; then
-  if ! install_uv; then
-    report FAIL 'could not install uv' 'Install it by hand: https://docs.astral.sh/uv/'
-    exit 0
-  fi
-  report STEP 'installing .[dev] into ~/fu-venv (minutes on the first run)'
-  if ! uv pip install --quiet --python "$VENV/bin/python" -e "$REPO[dev]"; then
-    report FAIL 'installing .[dev] into ~/fu-venv failed' 'See the uv error above'
-    exit 0
-  fi
-fi
-
 "$VENV/bin/python" - "$REPO" "$DISTRO" <<'VERIFY_PY'
 @@VERIFY_PYTHON@@
 VERIFY_PY
 
-if pip_out="$("$VENV/bin/python" -m pip check 2>&1)"; then
-  report OK 'pip check found no conflicts in ~/fu-venv'
+if ! command -v uv >/dev/null; then
+  report WARN 'uv is not installed in WSL; skipped the dependency conflict check' 'Run setup without -CheckOnly'
+elif pip_out="$(uv pip check --python "$VENV/bin/python" 2>&1)"; then
+  report OK 'uv pip check found no conflicts in ~/fu-venv'
 else
-  report FAIL "pip check failed in ~/fu-venv: $(printf '%s' "$pip_out" | head -1 | tr '|' '/')" 'Run setup with -Recreate'
+  report FAIL "uv pip check failed in ~/fu-venv: $(printf '%s' "$pip_out" | head -1 | tr '|' '/')" 'Run setup with -Recreate'
 fi
 
 # -- Live Spark + Delta smoke test --
@@ -540,39 +533,41 @@ fi
         $Info -and $Info.Major -eq 3 -and $Info.Minor -ge $minPythonMinor -and $Info.Minor -le $maxPythonMinor
     }
 
-    # Returns the path of the newest supported Python, installing one through uv as a last resort.
-    function Find-BasePython {
-        if (Test-Command 'py.exe') {
-            foreach ($minor in $maxPythonMinor..$minPythonMinor) {
-                $info = Get-PythonInfo 'py.exe' @("-3.$minor")
-                if (Test-SupportedPython $info) {
-                    return $info.Path
-                }
+    # uv is required: it installs Python 3.13, creates .venv and installs the versions pinned in uv.lock.
+    function Initialize-Uv {
+        if (-not (Test-Command 'uv')) {
+            # The uv installer puts uv here and adds the folder to PATH only for new terminals.
+            $localBin = Join-Path $env:USERPROFILE '.local\bin'
+            if (Test-Path (Join-Path $localBin 'uv.exe')) {
+                $env:Path = "$localBin;$env:Path"
             }
         }
-        foreach ($name in 'python.exe', 'python3.exe') {
-            if (Test-Command $name) {
-                $info = Get-PythonInfo $name
-                if (Test-SupportedPython $info) {
-                    return $info.Path
-                }
+        if (-not (Test-Command 'uv') -and -not $CheckOnly -and (Test-Command 'winget')) {
+            Write-Step 'installing uv with winget (per user, no admin rights needed)'
+            $installed = Invoke-Capture 'winget' @('install', '--id', 'astral-sh.uv', '--exact', '--silent',
+                '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+            if ($installed.Code -ne 0) {
+                Write-Tail $installed.Output 10
             }
+            # Installers update the registry, not this process; pick up their PATH changes.
+            $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+            $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+            $env:Path = (@($machine, $user, $env:Path) | Where-Object { $_ }) -join ';'
         }
-        if (Test-Command 'uv') {
-            Write-Step 'no supported Python found; installing 3.13 with uv'
-            $target = "3.$maxPythonMinor"
-            if ((Invoke-Capture 'uv' @('python', 'install', $target)).Code -eq 0) {
-                $found = Invoke-Capture 'uv' @('python', 'find', $target)
-                if ($found.Code -eq 0) {
-                    return $found.Output.Trim()
-                }
-            }
+        if (-not (Test-Command 'uv')) {
+            Add-Result 'FAIL' 'uv is not installed' 'winget install --id astral-sh.uv (https://docs.astral.sh/uv/getting-started/installation/)'
+            return $false
         }
-        return $null
+        Add-Result 'OK' (Invoke-Capture 'uv' @('--version')).Output.Trim()
+        return $true
     }
 
     function Initialize-Python {
-        Write-Section 'Python virtual environment (.venv)'
+        Write-Section 'Python virtual environment (.venv, managed by uv)'
+
+        if (-not (Initialize-Uv)) {
+            return $false
+        }
 
         if ($Recreate -and (Test-Path $venvDir)) {
             Write-Step 'removing .venv'
@@ -584,61 +579,50 @@ fi
             }
         }
 
-        if (Test-Path $venvDir) {
-            $info = Get-PythonInfo $venvPython
-            if (-not (Test-SupportedPython $info)) {
-                # Base interpreter uninstalled, venv built by WSL, or a Python other than 3.13.
-                Add-Result 'FAIL' '.venv exists but has no working Python 3.13' 'Re-run with -Recreate'
+        if ($CheckOnly) {
+            if (-not (Test-Path $venvDir)) {
+                Add-Result 'FAIL' '.venv does not exist' 'Run scripts\setup.ps1 without -CheckOnly'
                 return $false
             }
-        } elseif ($CheckOnly) {
-            Add-Result 'FAIL' '.venv does not exist' 'Run scripts\setup.ps1 without -CheckOnly'
-            return $false
+            $lock = Invoke-Capture 'uv' @('lock', '--check', '--project', $repoRoot)
+            if ($lock.Code -eq 0) {
+                Add-Result 'OK' 'uv.lock matches pyproject.toml'
+            } else {
+                Add-Result 'FAIL' 'uv.lock does not match pyproject.toml' 'uv lock'
+            }
         } else {
-            $basePython = Find-BasePython
-            if (-not $basePython) {
-                Add-Result 'FAIL' 'no Python 3.13 found' 'winget install --id Python.Python.3.13'
+            # uv installs Python 3.13 (.python-version) when it is missing and rebuilds a .venv that no longer runs.
+            # The deploy group adds the Fabric CLI (fab) for scripts/deploy_workspace.py; the WSL venv does not get it.
+            Write-Step 'uv sync --locked --group deploy (minutes on the first run: PySpark is a large download)'
+            $syncArgs = @('sync', '--quiet', '--locked', '--group', 'deploy', '--project', $repoRoot)
+            if ((Invoke-Reporting 'uv' $syncArgs) -ne 0) {
+                Add-Result 'FAIL' 'uv sync --locked --group deploy failed' 'See the uv error above (uv lock when uv.lock is out of date)'
                 return $false
             }
-            Write-Step "creating .venv from $basePython"
-            $created = Invoke-Capture $basePython @('-m', 'venv', $venvDir)
-            if ($created.Code -ne 0) {
-                Write-Tail $created.Output
-                Add-Result 'FAIL' 'python -m venv failed'
-                return $false
-            }
-            $info = Get-PythonInfo $venvPython
-            if (-not $info) {
-                Add-Result 'FAIL' 'the new .venv does not run'
-                return $false
-            }
+        }
+
+        $info = Get-PythonInfo $venvPython
+        if (-not (Test-SupportedPython $info)) {
+            # Base interpreter uninstalled, venv built by WSL, or a Python other than 3.13.
+            Add-Result 'FAIL' '.venv has no working Python 3.13' 'Re-run with -Recreate'
+            return $false
         }
         Add-Result 'OK' ".venv runs Python $($info.Major).$($info.Minor) (base: $($info.Path))"
 
-        if (-not $CheckOnly) {
-            # deploy adds the Fabric CLI (fab) for scripts/deploy_workspace.py. The WSL venv gets .[dev] only.
-            Write-Step 'installing .[dev,deploy] (minutes on the first run: PySpark is a large download)'
-            $pipArgs = @('-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', '-e', "$repoRoot[dev,deploy]")
-            if ((Invoke-Reporting $venvPython $pipArgs) -ne 0) {
-                Add-Result 'FAIL' 'pip install -e ".[dev,deploy]" failed' 'See the pip error above'
-                return $false
-            }
-        }
-
         [void](Invoke-Reporting $venvPython @('-', $repoRoot) -Stdin $verifyPython)
 
-        $pipCheck = Invoke-Capture $venvPython @('-m', 'pip', 'check', '--disable-pip-version-check')
+        $pipCheck = Invoke-Capture 'uv' @('pip', 'check', '--python', $venvPython)
         if ($pipCheck.Code -eq 0) {
-            Add-Result 'OK' 'pip check found no dependency conflicts'
+            Add-Result 'OK' 'uv pip check found no dependency conflicts'
         } else {
             Write-Tail $pipCheck.Output
-            Add-Result 'FAIL' 'pip check found dependency conflicts' 'Re-run with -Recreate'
+            Add-Result 'FAIL' 'uv pip check found dependency conflicts' 'Re-run with -Recreate'
         }
 
         # Console-script launchers embed an absolute interpreter path, so they break when a clone moves.
         $launcher = Invoke-Capture (Join-Path $venvDir 'Scripts\nox.exe') @('--version')
         if ($launcher.Code -eq 0) {
-            Add-Result 'OK' 'console scripts in .venv work (nox, ruff, pytest, pyright)'
+            Add-Result 'OK' 'console scripts in .venv work (nox, ruff, pytest, ty)'
         } else {
             Add-Result 'FAIL' 'console scripts in .venv do not run; the clone may have moved' 'Re-run with -Recreate'
         }
@@ -683,7 +667,7 @@ fi
                 'winget install --id Microsoft.msodbcsql.18'
         }
 
-        # The Fabric CLI comes from the deploy extra, so it lives in .venv rather than on PATH.
+        # The Fabric CLI comes from the deploy dependency group, so it lives in .venv rather than on PATH.
         $fab = Join-Path $venvDir 'Scripts\fab.exe'
         $fabVersion = if (Test-Path $fab) { Invoke-Capture $fab @('--version') } else { $null }
         if ($fabVersion -and $fabVersion.Code -eq 0 -and $fabVersion.Output -match 'fab version (\S+)') {
@@ -695,14 +679,13 @@ fi
                 Add-Result 'INFO' 'Fabric CLI is not signed in; run fab auth login before scripts\deploy_workspace.py'
             }
         } else {
-            $fabFix = if ($CheckOnly) { 'Run scripts\setup.ps1 without -CheckOnly' } else { '.venv\Scripts\python -m pip install -e ".[dev,deploy]"' }
+            $fabFix = if ($CheckOnly) { 'Run scripts\setup.ps1 without -CheckOnly' } else { 'uv sync --locked --group deploy' }
             Add-Result 'WARN' 'Fabric CLI (fab) is missing from .venv; scripts\deploy_workspace.py cannot run' $fabFix
         }
 
         $optional = [ordered]@{
             az = 'deploy_environment.py --refresh-token-with-az'
             gh = 'releases and pull requests'
-            uv = 'faster installs and managed Python versions'
         }
         foreach ($name in $optional.Keys) {
             if (-not (Test-Command $name)) {
@@ -726,21 +709,21 @@ fi
                 Add-Result 'OK' "nox -s $session passed$summary"
             } else {
                 Write-Tail $gate.Output
-                Add-Result 'FAIL' "nox -s $session failed" "Run: python -m nox -s $session"
+                Add-Result 'FAIL' "nox -s $session failed" "Run: uv run nox -s $session"
             }
         }
 
         # A temp outdir rather than nox -s build, which starts by deleting dist/.
         $outDir = Join-Path ([IO.Path]::GetTempPath()) "fabric-utils-setup-$PID"
-        Write-Step 'python -m build --wheel'
+        Write-Step 'uv build --wheel'
         try {
-            $wheel = Invoke-Capture $venvPython @('-m', 'build', '--wheel', '--outdir', $outDir)
+            $wheel = Invoke-Capture 'uv' @('build', '--wheel', '--out-dir', $outDir, $repoRoot)
             $built = @(Get-ChildItem $outDir -Filter '*.whl' -ErrorAction SilentlyContinue)
             if ($wheel.Code -eq 0 -and $built.Count -eq 1) {
                 Add-Result 'OK' "wheel builds: $($built[0].Name)"
             } else {
                 Write-Tail $wheel.Output
-                Add-Result 'FAIL' 'wheel build failed' 'Run: python -m build --wheel'
+                Add-Result 'FAIL' 'wheel build failed' 'Run: uv build --wheel'
             }
         } finally {
             Remove-Item $outDir -Recurse -Force -ErrorAction SilentlyContinue
