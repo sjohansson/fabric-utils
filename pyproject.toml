@@ -176,6 +176,9 @@ filterwarnings = [
     "error::DeprecationWarning:fabric_utils",
     "error::FutureWarning:fabric_utils",
     "ignore::pytest.PytestRemovedIn10Warning",
+    # PySpark leaves the local socket of every collect() to the garbage collector (pyspark.util._load_from_socket:
+    # "The socket will be automatically closed when garbage-collected"), which is one ResourceWarning per action.
+    "ignore:unclosed <socket.socket:ResourceWarning",
 ]
 pythonpath = ["src"]
 testpaths = ["tests"]
