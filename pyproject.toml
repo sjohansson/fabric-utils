@@ -31,7 +31,7 @@ classifiers = [
 # feature or fix the library needs. See "Dependency policy" in specs/architecture.md.
 dependencies = [
     "azure-identity>=1.17",      # Direct and Key Vault credentials (direct_interface.connection, utils.keyvault)
-    "pandas>=2.2",               # re-exported as `pd` by common_imports
+    "pandas>=2.2.1",             # re-exported as `pd` by common_imports; 2.2.0 warns on import without pyarrow
     "pyodbc>=5.0",               # Direct connections (direct_interface.connection)
     "python-dateutil>=2.8",      # `relativedelta` re-exported by common_imports
     "requests>=2.31",            # OneLake table API fallback (lakehouse.catalog)
@@ -94,6 +94,18 @@ fallback_version = "0.0.0"
 # CI runs `uv sync --locked`, which fails when the lock no longer matches this file.
 [tool.uv]
 required-version = ">=0.14"
+# Development and CI test against the versions in the Fabric Runtime 2.0 image, not the newest on PyPI.
+# These pins shape uv.lock only; the wheel keeps the ranges in [project.dependencies]. They mirror the
+# "Dependency policy" table in specs/architecture.md: change both when Microsoft publishes a new inventory.
+constraint-dependencies = [
+    "azure-identity==1.25.3",
+    "azure-keyvault-secrets==4.11.0",
+    "pandas==2.3.3",
+    "pyodbc==5.3.0",
+    "python-dateutil==2.9.0.post0",
+    "requests==2.34.2",
+    "sqlalchemy==2.0.51",
+]
 
 # ── Ruff ─────────────────────────────────────────────────────────────────
 [tool.ruff]
