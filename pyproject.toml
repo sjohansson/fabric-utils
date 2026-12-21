@@ -97,6 +97,7 @@ required-version = ">=0.14"
 # Development and CI test against the versions in the Fabric Runtime 2.0 image, not the newest on PyPI.
 # These pins shape uv.lock only; the wheel keeps the ranges in [project.dependencies]. They mirror the
 # "Dependency policy" table in specs/architecture.md: change both when Microsoft publishes a new inventory.
+# Renovate never updates these packages (renovate.json); keep its list in step with this one.
 constraint-dependencies = [
     "azure-identity==1.25.3",
     "azure-keyvault-secrets==4.11.0",

@@ -32,7 +32,7 @@
       "groupName": "python dev tooling"
     },
     {
-      "description": "Runtime dependencies (core + keyvault extra): non-major bumps together",
+      "description": "Runtime dependencies (core + keyvault extra) follow the Fabric Runtime 2.0 image: tool.uv.constraint-dependencies pins them in uv.lock and the floors change only by the dependency policy in specs/architecture.md. Never update them; change the pins by hand when Microsoft publishes a new image inventory",
       "matchDatasources": ["pypi"],
       "matchPackageNames": [
         "azure-identity",
@@ -43,8 +43,7 @@
         "requests",
         "sqlalchemy"
       ],
-      "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "python runtime dependencies"
+      "enabled": false
     },
     {
       "description": "pyspark and delta-spark are pinned to Fabric Runtime 2.0 and must move together; only on manual approval from the Dependency Dashboard",

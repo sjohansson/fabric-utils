@@ -128,6 +128,18 @@ def test_dev_tooling_lives_in_dependency_groups_not_extras():
     assert _read('.python-version').strip() == '3.13'
 
 
+def test_renovate_never_updates_the_runtime_image_pins():
+    constraints = tomllib.loads(_read('pyproject.toml'))['tool']['uv']['constraint-dependencies']
+    pinned = {item.split('==')[0] for item in constraints}
+    assert all('==' in item for item in constraints)
+    rules = json.loads(_read('renovate.json'))['packageRules']
+    disabled = [rule for rule in rules if rule.get('enabled') is False and 'matchPackageNames' in rule]
+    assert [set(rule['matchPackageNames']) for rule in disabled] == [pinned]
+    # A later rule would override the disabling one, so no other rule may name these packages.
+    others = [name for rule in rules if rule not in disabled for name in rule.get('matchPackageNames', [])]
+    assert not pinned & set(others)
+
+
 def test_py_typed_is_in_package_data_and_committed():
     pyproject = tomllib.loads(_read('pyproject.toml'))
     assert (ROOT / 'src' / 'fabric_utils' / 'py.typed').is_file()
