@@ -245,7 +245,7 @@ To test unreleased changes, build the wheel on Windows and upload it the same wa
 .\scripts\build.ps1 -SkipTests    # skip lint/typecheck/tests (avoids the PySpark download for .venv)
 ```
 
-The script installs anything missing (Python 3.13 via uv or winget, a private build-tools venv) and only writes to
+The script installs anything missing (uv via winget, Python 3.13 via uv, a private build-tools venv) and only writes to
 `dist\` once the wheel has passed its content checks and a clean-venv install. Off a release tag the version is
 `X.Y.Z.devYYYYMMDDHHMMSS`, so every upload is distinguishable; `-Version` forces one. See `Get-Help .\scripts\build.ps1 -Full`.
 
@@ -282,32 +282,36 @@ Runtime 2.0 have deletion vectors on, so do not write them from delta-rs, Polars
 
 ## Local development
 
+The toolchain is Astral's: [uv](https://docs.astral.sh/uv/) for Python, the environment and the lock file, ruff for
+linting and formatting, ty for type checking. Install uv; it installs the rest.
+
 ```sh
-python -m venv .venv && .venv/Scripts/activate   # Windows; use .venv/bin/activate elsewhere
-pip install -e ".[dev]"
-nox                                              # lint, typecheck and the tests that need no JVM
+uv sync                                          # Python 3.13, .venv and the versions pinned in uv.lock
+uv run nox                                       # lint, typecheck and the tests that need no JVM
 MSYS_NO_PATHCONV=1 wsl -d Ubuntu -- bash /mnt/c/<path-to-repo>/scripts/spark-test.sh tests/unit/<file> -q   # Spark tests, from Windows
 ```
 
-Sessions run in the current interpreter, so install `.[dev]` once first. `nox -l` lists them. Spark-marked tests need
-Java 21 and Linux or WSL (Windows lacks winutils); `scripts/spark-test.sh` runs them inside WSL and serialises
-concurrent runs. The first run downloads the Delta jars and takes minutes, so run specific files. CI sets
-`FABRIC_UTILS_REQUIRE_SPARK=1` so a missing JVM fails instead of skipping.
+Sessions run in the project environment, so start them with `uv run nox` (or activate `.venv`). `uv run nox -l` lists
+them. `uv.lock` is committed: run `uv lock` after changing a dependency in `pyproject.toml`, because CI installs with
+`--locked` and fails on a stale lock. `uvx pre-commit install` runs ruff, ty and the lock check on every commit.
+Spark-marked tests need Java 21 and Linux or WSL (Windows lacks winutils); `scripts/spark-test.sh` runs them inside
+WSL and serialises concurrent runs. The first run downloads the Delta jars and takes minutes, so run specific files.
+CI sets `FABRIC_UTILS_REQUIRE_SPARK=1` so a missing JVM fails instead of skipping.
 
 | Session | What it does | When to run it |
 | --- | --- | --- |
 | `nox -s lint` | `ruff check` and `ruff format --check` on `src`, `tests`, `scripts`, `noxfile.py` | Before every commit (part of plain `nox`) |
 | `nox -s format` | Applies formatting and auto-fixable lint rules | When `lint` reports formatting problems |
-| `nox -s typecheck` | `pyright src` | Before every commit (part of plain `nox`) |
+| `nox -s typecheck` | `ty check` on `src`, `scripts` and `noxfile.py` | Before every commit (part of plain `nox`) |
 | `nox -s tests` | Unit tests that need no JVM (Spark and Fabric markers deselected) | Before every commit (part of plain `nox`) |
 | `nox -s tests_spark` | Full suite including Spark tests; fails when no JVM is available | After changes under `patterns/`, `lakehouse/` or `utils/frames.py`; on Linux, macOS or WSL |
 | `nox -s build` | Builds the wheel and `fabric_utils_tests.zip` into `dist/` | To test an install or upload by hand (`-- --version X.Y.Z` forces a version) |
 | `nox -s deploy_env -- deploy ...` | Deploys a wheel to a Fabric Environment (see `scripts/deploy_environment.py --help`) | When you deploy from your machine instead of the workflow |
-| `nox -s deploy_workspace -- --workspace NAME` | Creates the workspace, lakehouse and Environment when missing, then uploads the wheel and tests ZIP from `dist/` and imports the reference notebooks, through the Fabric CLI | To try a local build in Fabric; needs `pip install -e ".[dev,deploy]"` and `fab auth login` (see [docs/delivery.md](docs/delivery.md)) |
+| `nox -s deploy_workspace -- --workspace NAME` | Creates the workspace, lakehouse and Environment when missing, then uploads the wheel and tests ZIP from `dist/` and imports the reference notebooks, through the Fabric CLI | To try a local build in Fabric; start it with `uv run --group deploy nox ...` (the group holds the Fabric CLI) after `fab auth login` (see [docs/delivery.md](docs/delivery.md)) |
 | `nox -s changelog_check` | Fails when `CHANGELOG.md` has no entries under `[Unreleased]` | Before opening a PR with a user-facing change; CI and the release rely on it |
 
 Plain `nox` runs `lint`, `typecheck` and `tests`. After changing `autorun.FEATURES`, `spark_settings.SETTINGS` or
-`MetadataConfig`, run `python scripts/docs_tables.py --write README.md` (and `--write specs/conventions.md`); the
+`MetadataConfig`, run `uv run python scripts/docs_tables.py --write README.md` (and `--write specs/conventions.md`); the
 tests fail while the generated tables are stale. The Windows setup helper `scripts/setup.ps1` is described in
 [docs/delivery.md](docs/delivery.md).
 

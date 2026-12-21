@@ -59,7 +59,7 @@ your own workspace first.
 | Delivery | Which publish mode (Full or Quick) the REST publish of an Environment applies | Run the deploy workflow against a dev workspace and read the Environment's publish history | Open |
 | Delivery | `scripts/deploy_workspace.py` end to end with Fabric CLI 1.9.0: creating the workspace and the schema-enabled lakehouse, the upload to `Files/python/`, `fab import` of an Environment definition that holds only the wheel (new and existing Environment), and `--run-tests` | Run it twice against a new workspace name, the second time with `--run-tests` | Open. Tested against a fake CLI only; command syntax and output shapes were read from the `ms-fabric-cli` 1.9.0 source |
 | Delivery | That a new Environment created this way runs Runtime 2.0, and that replacing the definition of an existing one keeps its Spark compute settings. The script fails when the published runtime is not 2.0 | The same run; read the Environment's Spark compute page | Open. Microsoft Learn states that new workspaces and Environment items use Runtime 2.0 |
-| Delivery | Whether Fabric accepts a custom library whose file name has a `+local` version part | Deploy a wheel built by `python -m build` | Open. `build.ps1` avoids the case |
+| Delivery | Whether Fabric accepts a custom library whose file name has a `+local` version part | Deploy a wheel built by `uv build` | Open. `build.ps1` avoids the case |
 
 ## Checked outside a workspace
 

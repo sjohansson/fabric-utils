@@ -151,7 +151,7 @@ There is an Added entry, so the bump is minor. The GitHub Release is named `v0.2
 
 Triggered by a pushed tag matching `v[0-9]+.[0-9]+.[0-9]+`. Jobs, in order:
 
-1. **ci**: runs `ci.yml` (lint, pyright, tests including Spark) on the tagged commit. Nothing else runs unless it
+1. **ci**: runs `ci.yml` (lint, ty, tests including Spark) on the tagged commit. Nothing else runs unless it
    passes.
 2. **build**: checks the tag is reachable from `origin/main`; extracts the changelog section (fails if missing);
    builds the wheel with the version derived from the tag; builds `fabric_utils_tests.zip`; installs the wheel in a
@@ -275,7 +275,7 @@ it still tries to resolve a package, for example after a floor was raised, downl
 internet access and upload them as custom libraries next to `fabric_utils`:
 
 ```sh
-python -m pip download --only-binary=:all: --python-version 3.13 --platform manylinux2014_x86_64   --dest wheels fabric_utils-X.Y.Z-py3-none-any.whl
+uvx pip download --only-binary=:all: --python-version 3.13 --platform manylinux2014_x86_64   --dest wheels fabric_utils-X.Y.Z-py3-none-any.whl
 ```
 
 Upload only the wheels the publish log names as missing; uploading the whole folder replaces packages that the
@@ -291,12 +291,14 @@ Safe to re-run: every step checks first and changes only what is missing or stal
 
 1. **Repository**: git checkout, runner script line endings, long paths, OneDrive.
 2. **Shell**: execution policy and environment variables that silently change behaviour.
-3. **Python**: creates `.venv`, installs `.[dev,deploy]`, verifies the Runtime 2.0 pins. The `deploy` extra is the
-   Fabric CLI (`ms-fabric-cli`), which `deploy_workspace.py` drives.
+3. **Python**: finds uv or installs it with winget, then runs `uv sync --locked --group deploy`: uv installs Python
+   3.13, creates `.venv` and installs the versions in `uv.lock`. Verifies the Runtime 2.0 pins. The `deploy`
+   dependency group is the Fabric CLI (`ms-fabric-cli`), which `deploy_workspace.py` drives.
 4. **Tooling**: VS Code extensions the workspace depends on, the ODBC driver, the Fabric CLI (installed, signed in or
    not), optional CLIs.
 5. **Gates**: nox lint, typecheck and tests, plus a wheel build.
-6. **Spark (WSL)**: provisions `~/fu-venv` and `~/jdk21`, then runs a live Spark and Delta smoke test.
+6. **Spark (WSL)**: installs uv in the distro, syncs `~/fu-venv` from `uv.lock`, provisions `~/jdk21`, then runs a
+   live Spark and Delta smoke test.
 
 There is no dev container. Spark-marked tests run in a WSL distro through `scripts/spark-test.sh`, because PySpark
 does not run natively on Windows without winutils.
@@ -320,10 +322,11 @@ Builds a wheel you can upload to an Environment by hand. Safe to re-run from any
 and installs or repairs what is missing, so a fresh Windows machine with only PowerShell gets a working wheel.
 
 1. **Preflight**: repo layout, git, environment variables that silently change a build.
-2. **Python 3.13**: finds one (py launcher, PATH, uv) or installs it (uv, then winget).
-3. **Build tools**: a private venv with `build` in `%LOCALAPPDATA%\fabric-utils`; it never touches `.venv`.
-4. **Gates**: ruff, pyright and the non-Spark unit tests in `.venv`, the same nox sessions CI runs. `.venv` is created
-   if missing.
+2. **uv and Python 3.13**: finds uv or installs it with winget; uv then finds Python 3.13 or installs it.
+3. **Build tools**: a private venv with the build-system requirements in `%LOCALAPPDATA%\fabric-utils`; it never
+   touches `.venv`.
+4. **Gates**: ruff, ty and the non-Spark unit tests in `.venv`, the same nox sessions CI runs. `uv sync --locked`
+   brings `.venv` in line with `uv.lock` first.
 5. **Version**: `vX.Y.Z` when `HEAD` is exactly on a release tag with a clean tree, otherwise a unique
    `X.Y.Z.devYYYYMMDDHHMMSS` so each manual upload is distinguishable.
 6. **Build**: removes stale setuptools output, then builds into a staging folder.
@@ -340,7 +343,7 @@ dot-source it. Exit code 0 means the wheel was built and verified.
 | `-OutDir` | Output folder. Default `dist` in the repo. Only earlier fabric_utils wheels, the tests ZIP and checksums are replaced. |
 | `-SkipTests` | Skip lint, type check and unit tests. Avoids creating `.venv`, which downloads PySpark. |
 | `-SkipVerify` | Skip the throw-away venv install (use offline). Content checks still run. |
-| `-NoInstall` | Never install Python or packages system-wide; fail with a fix instead. |
+| `-NoInstall` | Never install uv or Python and leave `.venv` as it is; fail with a fix instead. |
 | `-Clean` | Delete and rebuild the private build-tools venv first. |
 
 Then upload the wheel in the portal (open the Environment, add it under **Custom libraries**, and publish), or let
@@ -351,12 +354,13 @@ Then upload the wheel in the portal (open the Environment, add it under **Custom
 Sets up a Fabric workspace from your machine with the [Fabric CLI](https://microsoft.github.io/fabric-cli/) (`fab`)
 and puts the current local build into it. Use it to try a build in Fabric before a release, or to create the
 workspace that `deploy.yml` later deploys to. CI does not use it. It runs on any OS; `setup.ps1` installs the CLI
-into `.venv` on Windows, and `pip install -e ".[dev,deploy]"` does the same elsewhere.
+into `.venv` on Windows, and `uv run --group deploy` does the same anywhere. The CLI is in the `deploy` dependency
+group, so a plain `uv sync` removes it again; keep `--group deploy` on these commands.
 
 ```sh
-powershell -ExecutionPolicy Bypass -File scripts/build.ps1          # or: python -m nox -s build
-.venv/Scripts/fab auth login                                         # once; the script starts it when needed
-.venv/Scripts/python scripts/deploy_workspace.py --workspace fabric-utils-dev --capacity <capacity-name>
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1          # or: uv run nox -s build
+uv run --group deploy fab auth login                                 # once; the script starts it when needed
+uv run --group deploy python scripts/deploy_workspace.py --workspace fabric-utils-dev --capacity <capacity-name>
 ```
 
 Every step checks first, so the same command refreshes an existing workspace after the next build:
@@ -400,7 +404,7 @@ Things to know:
 
 - **The script owns the Environment.** Each run replaces its definition, so libraries added in the portal are
   removed and older `fabric_utils` wheels disappear with them.
-- **It builds nothing.** It deploys what is in `dist/`. A wheel built by `python -m build` carries a `+local`
+- **It builds nothing.** It deploys what is in `dist/`. A wheel built by `uv build` carries a `+local`
   version part; `build.ps1` builds a public `X.Y.Z.devYYYYMMDDHHMMSS` version instead, which is the one to upload.
 - **What it does not create**: the Variable Library and Key Vault that the Direct interface and Key Vault
   walkthroughs need, the CSV files for `walkthrough-patterns.ipynb`, and workspace role assignments. The service
@@ -408,4 +412,4 @@ Things to know:
 - **Not yet run against Fabric.** The command lines are tested against a fake CLI, and the CLI's behaviour was read
   from the source of `ms-fabric-cli` 1.9.0. See the Delivery rows in [verification.md](verification.md).
 
-`python -m nox -s deploy_workspace -- --workspace <name>` runs the same script.
+`uv run --group deploy nox -s deploy_workspace -- --workspace <name>` runs the same script.
