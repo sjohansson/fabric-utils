@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Changed
 
 - **Breaking**: the wheel no longer declares the `dev` and `deploy` extras. They held development tooling only, which now lives in dependency groups in `pyproject.toml` and is installed from `uv.lock` with `uv sync` (`uv run --group deploy` adds the Fabric CLI). The `spark` and `keyvault` extras are unchanged.
