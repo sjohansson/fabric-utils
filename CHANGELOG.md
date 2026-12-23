@@ -18,7 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `scripts/manual_deploy_direct.ps1` deploys the latest DIRECT release to a SQL database (default name `direct`) in a Fabric workspace.
+- `scripts/manual_deploy_direct.ps1` deploys the latest DIRECT release to a SQL database (default name `direct`) in a Fabric workspace and stores its connection settings in the Variable Library `variables`, where `direct_interface` looks for them.
+- `scripts/manual_deploy.ps1` creates an empty Variable Library named `variables` when it is missing, and a workspace identity when the workspace has none (`-NoWorkspaceIdentity` skips it).
+
+### Changed
+
+- `walkthrough-direct-interface.ipynb` runs a complete orchestration without edits: it registers a parent batch, a child batch and two modules with a run order and executable code, starts the batches, lists the child batch and module expected to run next, shows when DIRECT refuses a run, and closes everything in reverse order.
 
 ## [0.2.0] - 2026-12-22
 

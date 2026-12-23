@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Deploys the latest DIRECT release to a SQL database in a Fabric workspace.
+    Deploys the latest DIRECT release to a SQL database in a Fabric workspace and points the notebooks at it.
 
 .DESCRIPTION
     DIRECT (https://github.com/data-engine-thinking/DIRECT) is the orchestration database that
@@ -16,6 +16,14 @@
                       dacpac. DIRECT is case-sensitive and a collation cannot be changed after creation
       5. Publish      SqlPackage publishes the dacpac. It stops on possible data loss and never drops objects that
                       are not in the dacpac
+      6. Variables    the Variable Library variables, created when missing, gets the settings that direct_interface
+                      reads, in its default value set. direct_control_server and direct_control_database are set on
+                      every run. direct_control_auth_mode, _authority_host, _login_timeout, _query_timeout,
+                      _retry_attempts and _allow_interactive are added when missing, so a value you changed is kept,
+                      as are variables and value sets of your own
+
+    Afterwards the notebook walkthrough-direct-interface runs without further configuration for the account that
+    deployed the database. Other accounts need access to the database first.
 
     SqlPackage signs in to the database by itself, because fab does not hand out its token. By default that opens a
     second browser sign-in; use -Authentication Default to reuse an Azure CLI sign-in (az login) instead.
@@ -52,7 +60,8 @@
 .EXAMPLE
     .\scripts\manual_deploy_direct.ps1
 
-    Deploys the latest DIRECT release to the database direct in workspace fabric-utils.
+    Deploys the latest DIRECT release to the database direct in workspace fabric-utils and stores its connection
+    settings in the Variable Library variables.
 
 .EXAMPLE
     .\scripts\manual_deploy_direct.ps1 -Workspace fabric-utils-test -Release v2.2.3 -Authentication Default
@@ -86,6 +95,9 @@ $AssetNames = @($DacpacName, 'master.dacpac')
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $PollSeconds = 10
 $EndpointAttempts = 30
+# The name fabric_utils.direct_interface looks for by default; scripts/manual_deploy.ps1 creates the library empty.
+$VariableLibrary = 'variables'
+$VariableSchemas = 'https://developer.microsoft.com/json-schemas/fabric/item/variableLibrary/definition'
 
 function Write-Step([string]$Message) {
     Write-Host "[manual_deploy_direct] $Message" -ForegroundColor Cyan
@@ -182,6 +194,54 @@ function Get-DacpacCollation([string]$Path) {
         "//*[local-name()='Element'][@Type='SqlDatabaseOptions']/*[local-name()='Property'][@Name='Collation']")
     if (-not $node) { throw "$(Split-Path -Leaf $Path) does not state a database collation" }
     return $node.GetAttribute('Value')
+}
+
+function Write-JsonNode([string]$Path, $Node) {
+    $options = [System.Text.Json.JsonSerializerOptions]::new()
+    $options.WriteIndented = $true
+    [IO.File]::WriteAllText($Path, $Node.ToJsonString($options) + "`n", [System.Text.UTF8Encoding]::new($false))
+}
+
+function Update-LibraryDefinition([string]$Folder, [object[]]$Settings) {
+    # Merges $Settings into the default value set (variables.json) of a Variable Library definition folder.
+    # System.Text.Json leaves the other variables untouched; ConvertFrom-Json would rewrite DateTime values.
+    $variablesFile = Join-Path $Folder 'variables.json'
+    $text = if (Test-Path -LiteralPath $variablesFile) { [IO.File]::ReadAllText($variablesFile) } else { '' }
+    if ([string]::IsNullOrWhiteSpace($text)) { $text = "{`"`$schema`": `"$VariableSchemas/variables/1.0.0/schema.json`"}" }
+    $doc = [System.Text.Json.Nodes.JsonNode]::Parse($text)
+    if ($null -eq $doc['variables']) { $doc['variables'] = [System.Text.Json.Nodes.JsonArray]::new() }
+    $variables = $doc['variables']
+    foreach ($setting in $Settings) {
+        $index = -1
+        for ($i = 0; $i -lt $variables.Count; $i++) {
+            # Variable names are unique regardless of case in Fabric, and so is -eq.
+            if ([string]$variables[$i]['name'] -eq $setting.Name) { $index = $i; break }
+        }
+        if ($index -ge 0 -and -not $setting.Always) { continue }
+        $variable = [System.Text.Json.Nodes.JsonNode]::Parse(([ordered]@{
+                    name = $setting.Name; note = $setting.Note; type = $setting.Type; value = $setting.Value
+                } | ConvertTo-Json -Compress))
+        if ($index -ge 0) { $variables[$index] = $variable } else { $variables.Add($variable) }
+    }
+    Write-JsonNode $variablesFile $doc
+
+    $settingsFile = Join-Path $Folder 'settings.json'
+    if (-not (Test-Path -LiteralPath $settingsFile) -or [string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($settingsFile))) {
+        Write-JsonNode $settingsFile ([System.Text.Json.Nodes.JsonNode]::Parse(
+                "{`"`$schema`": `"$VariableSchemas/settings/1.0.0/schema.json`", `"valueSetsOrder`": []}"))
+    }
+
+    # An active value set of the user's own wins over the default one, so say when it hides the new values.
+    $always = @($Settings | Where-Object Always | ForEach-Object Name)
+    foreach ($file in @(Get-ChildItem -Path (Join-Path $Folder 'valueSets') -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+        $overrides = [System.Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($file.FullName))['variableOverrides']
+        for ($i = 0; $null -ne $overrides -and $i -lt $overrides.Count; $i++) {
+            $name = [string]$overrides[$i]['name']
+            if ($always -contains $name) {
+                Write-Warning "value set $($file.BaseName) overrides $name; notebooks use that value while the set is active"
+            }
+        }
+    }
 }
 
 $exitCode = 0
@@ -310,15 +370,42 @@ try {
         '/p:BlockOnPossibleDataLoss=True' '/p:DropObjectsNotInSource=False' | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "SqlPackage failed with exit code $LASTEXITCODE; see its output above" }
 
+    # ── 6. Variable Library ────────────────────────────────────────────────
+    # Every setting that Config reads in auth mode default. Fabric does not save a variable without a value, so the
+    # service principal settings (client id, tenant id, key_vault_name) are left out. The client secret never belongs
+    # in a Variable Library.
+    $settings = @(
+        @{ Name = 'direct_control_server'; Type = 'String'; Value = $server; Always = $true; Note = 'SQL endpoint of the DIRECT database' }
+        @{ Name = 'direct_control_database'; Type = 'String'; Value = $catalog; Always = $true; Note = 'Name of the DIRECT database on the SQL endpoint' }
+        @{ Name = 'direct_control_auth_mode'; Type = 'String'; Value = 'default'; Always = $false; Note = 'default (the notebook identity) or service_principal' }
+        @{ Name = 'direct_control_authority_host'; Type = 'String'; Value = 'https://login.microsoftonline.com'; Always = $false; Note = 'Entra ID authority; differs in sovereign clouds' }
+        @{ Name = 'direct_control_login_timeout'; Type = 'Integer'; Value = 30; Always = $false; Note = 'Seconds to wait for a connection' }
+        @{ Name = 'direct_control_query_timeout'; Type = 'Integer'; Value = 300; Always = $false; Note = 'Seconds to wait for a statement; 0 disables the timeout' }
+        @{ Name = 'direct_control_retry_attempts'; Type = 'Integer'; Value = 3; Always = $false; Note = 'Total attempts for transient errors' }
+        @{ Name = 'direct_control_allow_interactive'; Type = 'Boolean'; Value = $false; Always = $false; Note = 'Browser sign-in, for local development only' }
+    )
+    $varPath = "$wsPath/$VariableLibrary.VariableLibrary"
+    $definition = Join-Path $stage "$VariableLibrary.VariableLibrary"
+    New-Item -ItemType Directory -Path $definition | Out-Null
+    if (Test-FabPath $varPath) {
+        # The import replaces the whole definition, so start from the current one.
+        Invoke-Fab @('export', $varPath, '-o', $stage, '-f') | Out-Null
+    }
+    Update-LibraryDefinition $definition $settings
+    Write-Step "setting the direct_control_* variables in Variable Library $VariableLibrary"
+    Invoke-Fab @('import', $varPath, '-i', $definition, '-f') | Out-Null
+    $varId = Get-FabId $varPath
+
     Write-Step 'done'
     [pscustomobject]@{
         Workspace               = "$Workspace ($wsId)"
         Database                = "$Database ($dbId)"
         Release                 = "DIRECT $tag"
+        VariableLibrary         = "$VariableLibrary ($varId)"
         direct_control_server   = $server
         direct_control_database = $catalog
     } | Format-List | Out-Host
-    Write-Step 'set the two direct_control_* values in the Variable Library that direct_interface reads'
+    Write-Step 'the notebook walkthrough-direct-interface is ready to run'
 } catch {
     Write-Host "error: $($_.Exception.Message)" -ForegroundColor Red
     $exitCode = 1

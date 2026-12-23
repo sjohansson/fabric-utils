@@ -413,8 +413,8 @@ Things to know:
 - **It builds nothing.** It deploys what is in `dist/`. A wheel built by `uv build` carries a `+local`
   version part; `build.ps1` builds a public `X.Y.Z.devYYYYMMDDHHMMSS` version instead, which is the one to upload.
 - **What it does not create**: the Variable Library and Key Vault that the Direct interface and Key Vault
-  walkthroughs need, the CSV files for `walkthrough-patterns.ipynb`, and workspace role assignments. The service
-  principal of `deploy.yml` still needs the Contributor role (see [Workspace role](#workspace-role)).
+  walkthroughs need (`manual_deploy.ps1` and `manual_deploy_direct.ps1` do create the Variable Library), the CSV
+  files for `walkthrough-patterns.ipynb`, and workspace role assignments. The service principal of `deploy.yml` still needs the Contributor role (see [Workspace role](#workspace-role)).
 - **Not yet run against Fabric.** The command lines are tested against a fake CLI, and the CLI's behaviour was read
   from the source of `ms-fabric-cli` 1.9.0. See the Delivery rows in [verification.md](verification.md).
 
@@ -432,7 +432,7 @@ call Python. It drives the same `fab` commands, with other default names: worksp
 ```
 
 It signs in with `fab auth login` (pass `-TenantId` to choose the tenant, `-ForceLogin` to sign in again). Next it
-creates the workspace and the Environment, then stages the Environment's Spark compute:
+creates the workspace, its workspace identity and the Environment, then stages the Environment's Spark compute:
 
 - Runtime 2.0.
 - The native execution engine, through the Spark property `spark.native.enabled=true`. The Environment API has no
@@ -444,8 +444,16 @@ creates the workspace and the Environment, then stages the Environment's Spark c
 
 It imports the wheel as the Environment's only custom library and publishes. Afterwards it compares the published
 Spark compute with these settings. If the import dropped them, it stages them again and publishes a second time.
-Then it creates the schema-enabled lakehouse, uploads the tests ZIP to `Files/python/`, and imports the notebooks
-attached to both. `Get-Help .\scripts\manual_deploy.ps1 -Full` lists every parameter.
+Then it creates the schema-enabled lakehouse, uploads the tests ZIP to `Files/python/`, creates an empty Variable
+Library named `variables` when there is none, and imports the notebooks attached to the lakehouse and the Environment.
+It never changes an existing Variable Library; `manual_deploy_direct.ps1` fills it.
+`Get-Help .\scripts\manual_deploy.ps1 -Full` lists every parameter.
+
+The [workspace identity](https://learn.microsoft.com/fabric/security/workspace-identity) is a service principal that
+Fabric manages and names after the workspace. The script creates it when the workspace has none and gives it no
+workspace role and no access to data; grant those yourself where you need them. Creating it needs the Admin role in the
+workspace. Without that role the script prints a warning and continues, because nothing else in the deploy uses the
+identity. `-NoWorkspaceIdentity` skips it.
 
 The wheel lands in the Environment's **Full mode** custom libraries, as it does with `deploy_workspace.py`. Every
 deploy therefore waits minutes for the publish, and each new notebook session spends 1 to 3 minutes installing the
@@ -500,5 +508,11 @@ the dacpac.
 - **Version.** The procedure wrappers target the DIRECT version named in the
   [Direct interface readme](../src/fabric_utils/direct_interface/readme.md#direct-compatibility). Pass `-Release` to
   deploy exactly that one.
-- **What is left to do.** The script prints the values for `direct_control_server` and `direct_control_database`. Put
-  them in the Variable Library and give the notebook's identity access to the database.
+- **Variable Library.** The script stores the connection settings in the default value set of the Variable Library
+  `variables`, which it creates when missing. Every run sets `direct_control_server` and `direct_control_database`. The
+  other settings that auth mode `default` reads (auth mode, authority host, timeouts, retry attempts, interactive
+  flag) are added only when missing, so your changes, your own variables and your own value sets are kept. The
+  service principal settings are left out, because Fabric does not save a variable without a value.
+- **Running the walkthrough.** `variables` is the library name that `direct_interface` looks for, so
+  `walkthrough-direct-interface.ipynb` and your own notebooks need no further configuration when the account that
+  deployed the database runs them. Give any other account access to the database first.
