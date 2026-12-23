@@ -8,7 +8,9 @@
 
       1. Sign in      fab auth login (interactive, in the browser) to the tenant you choose; skipped when the CLI
                       is already signed in there
-      2. Workspace    created on -Capacity when it does not exist (default name: fabric-utils)
+      2. Workspace    created on -Capacity when it does not exist (default name: fabric-utils). A workspace identity
+                      is created when the workspace has none; it gets no workspace role and no access to data. That
+                      needs the Admin role, so without it the script warns and carries on
       3. Environment  created when missing (default name: default). Its Spark compute is staged with Runtime 2.0,
                       the native execution engine (spark.native.enabled=true) and dynamic executor allocation
                       limited to 1-3 executors. The local wheel is imported as its custom library and the
@@ -17,7 +19,9 @@
                       does not, it stages the settings again and publishes once more
       4. Lakehouse    schema-enabled (default name: storage); dist\fabric_utils_tests.zip is copied to
                       Files/python, where reference-notebooks\test-setup.ipynb reads it
-      5. Notebooks    every reference-notebooks\*.ipynb, attached to the lakehouse (as default lakehouse) and to
+      5. Variables    an empty Variable Library named variables, created when missing. An existing one is never changed;
+                      scripts\manual_deploy_direct.ps1 fills it with the connection settings of the DIRECT database
+      6. Notebooks    every reference-notebooks\*.ipynb, attached to the lakehouse (as default lakehouse) and to
                       the Environment; an existing notebook of the same name is overwritten
 
     Publish mode. The wheel lands in the Environment's Full-mode custom libraries (observed in a workspace on
@@ -73,6 +77,10 @@
     spark.native.enabled=true. The API has no field for the Acceleration checkbox in the portal, so that checkbox
     may stay clear even though the engine is on.
 
+.PARAMETER NoWorkspaceIdentity
+    Do not create a workspace identity. By default the script creates one, which adds a service principal and an app
+    registration with the workspace's name to Microsoft Entra ID.
+
 .PARAMETER Build
     Run scripts\build.ps1 -SkipTests first, so the wheel and the tests ZIP are fresh.
 
@@ -107,6 +115,7 @@ param(
     [ValidateRange(1, 1000)][int]$MinExecutors = 1,
     [ValidateRange(1, 1000)][int]$MaxExecutors = 3,
     [switch]$NoNativeEngine,
+    [switch]$NoWorkspaceIdentity,
     [switch]$Build,
     [switch]$ForceLogin,
     [string]$Fab = ''
@@ -121,6 +130,8 @@ $RuntimeVersion = '2.0'
 # reference-notebooks/test-setup.ipynb reads /lakehouse/default/Files/python/fabric_utils_tests.zip.
 $TestsFolder = 'Files/python'
 $TestsZipName = 'fabric_utils_tests.zip'
+# The name fabric_utils.direct_interface looks for by default; scripts/manual_deploy_direct.ps1 fills the library.
+$VariableLibrary = 'variables'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Dist = Join-Path $RepoRoot 'dist'
 $PollSeconds = 15
@@ -364,6 +375,26 @@ try {
     }
     $wsId = Get-FabId $wsPath
 
+    # Nothing below uses the identity, so a failure (for example no Admin role) does not stop the deploy.
+    $identity = 'not created (-NoWorkspaceIdentity)'
+    if (-not $NoWorkspaceIdentity) {
+        try {
+            $current = Get-Field (Invoke-FabApi "workspaces/$wsId" -Ga $false) 'workspaceIdentity'
+            if ($current) {
+                Write-Step 'workspace identity exists'
+            } else {
+                Write-Step 'creating the workspace identity'
+                # Fabric names the identity after the workspace and ignores the name in the path.
+                Invoke-Fab @('mkdir', "$wsPath/.managedidentities/$Workspace.ManagedIdentity") | Out-Null
+                $current = Get-Field (Invoke-FabApi "workspaces/$wsId" -Ga $false) 'workspaceIdentity'
+            }
+            $identity = "$Workspace (application id $(Get-Field $current 'applicationId'))"
+        } catch {
+            Write-Warning "no workspace identity: $($_.Exception.Message). Creating one needs the Admin role in the workspace"
+            $identity = 'not created, see the warning above'
+        }
+    }
+
     # ── 3. Environment ─────────────────────────────────────────────────────
     $envPath = "$wsPath/$Environment.Environment"
     if (-not (Test-FabPath $envPath)) {
@@ -434,7 +465,17 @@ try {
     Write-Step "uploading $($zipFile.Name) ($($zipFile.Length) bytes) to $Lakehouse/$TestsFolder"
     Invoke-Fab @('cp', $zipFile.FullName, "$testsPath/$TestsZipName", '-f') | Out-Null
 
-    # ── 5. Notebooks ───────────────────────────────────────────────────────
+    # ── 5. Variable Library ────────────────────────────────────────────────
+    $varPath = "$wsPath/$VariableLibrary.VariableLibrary"
+    if (Test-FabPath $varPath) {
+        Write-Step "Variable Library $VariableLibrary exists; leaving its variables as they are"
+    } else {
+        Write-Step "creating Variable Library $VariableLibrary"
+        Invoke-Fab @('mkdir', $varPath) | Out-Null
+    }
+    $varId = Get-FabId $varPath
+
+    # ── 6. Notebooks ───────────────────────────────────────────────────────
     # System.Text.Json edits only the metadata. A ConvertFrom-Json round trip would rewrite dates in outputs.
     $jsonOptions = [System.Text.Json.JsonSerializerOptions]::new()
     $jsonOptions.WriteIndented = $true
@@ -483,10 +524,12 @@ try {
     Write-Step 'done'
     [pscustomobject]@{
         Workspace   = "$Workspace ($wsId)"
+        Identity    = $identity
         Environment = "$Environment ($envId): $script:ComputeSummary; wheel in Full mode"
         Wheel       = $wheelFile.Name
         Lakehouse   = "$Lakehouse ($lhId)"
         TestsZip    = "$Lakehouse/$TestsFolder/$TestsZipName"
+        Variables   = "$VariableLibrary ($varId)"
         Notebooks   = $imported -join ', '
     } | Format-List | Out-Host
     Write-Step 'the wheel is published in Full mode; to iterate faster, see "Quick mode by hand" in docs/delivery.md'

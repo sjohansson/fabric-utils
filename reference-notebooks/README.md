@@ -22,7 +22,7 @@ order below is a suggested path from basics to a full run.
 | 5 | `walkthrough-lakehouse.ipynb` | lakehouse discovery, creating tables with a `TablePolicy`, single-table and workspace-wide Delta maintenance | Environment attached; default lakehouse with Delta tables |
 | 6 | `walkthrough-notebook-contract.ipynb` | row counts, run timer, the pipeline exit contract | Environment attached |
 | 7 | `walkthrough-keyvault.ipynb` | `get_secret`, `try_get_secret`, service principal, `SecretStr` | Environment attached; a Key Vault and read permission on its secrets |
-| 8 | `walkthrough-direct-interface.ipynb` | the DIRECT orchestration database client | Environment attached; DIRECT database and `direct_control_*` Variable Library entries (see Key Vault above for the client secret) |
+| 8 | `walkthrough-direct-interface.ipynb` | the DIRECT orchestration database client: register a parent batch, a child batch and two modules, list what is expected to run next, run it and close it | Environment attached; DIRECT database and a Variable Library named `variables` with the `direct_control_*` entries; `scripts/manual_deploy_direct.ps1` creates both (see Key Vault above for the client secret of a service principal) |
 | 9 | `walkthrough-medallion.ipynb` | one load from bronze to gold with library calls only: `ensure_table_for`, `append`, `WatermarkStore`, `scd2_merge`, `scd1_upsert`, the exit contract | Environment attached; default schema-enabled lakehouse for the `# Fabric only:` cells |
 
 ## Delivery notebooks
