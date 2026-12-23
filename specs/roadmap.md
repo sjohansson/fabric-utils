@@ -259,7 +259,9 @@ Pick these up when a project needs them.
   of the transient error list against Fabric SQL database throttling.
 - **More delivery.** Typed `run-notebook --param name:type=value`, importing an `environment.yml` with public
   libraries, pushing `spark_settings.SETTINGS` into the Environment's Spark compute at deploy, and a Python-notebook
-  variant of the in-Fabric runner for the Spark-free modules.
+  variant of the in-Fabric runner for the Spark-free modules. A library publish-mode choice (Full or Quick) in
+  `deploy_workspace.py`, `manual_deploy.ps1` and `deploy_environment.py`, once the Environment API or the Fabric
+  CLI offers one; until then the scripts publish in Full mode and Quick mode is a manual upload.
 - **Other sources.** Four-part names for mirrored tables, shortcut listing and validation, a read helper for
   Eventhouse, and a guard that rejects writes into shortcut targets.
 

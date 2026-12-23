@@ -362,9 +362,9 @@ src/fabric_utils/     the package (autorun, patterns, lakehouse, direct_interfac
 tests/unit/           unit tests (Spark-marked tests need a JVM)
 tests/scripts/        tests for the delivery scripts
 scripts/              build.ps1 (local wheel), setup.ps1 (dev setup), release.ps1 (version, changelog and tag),
-                      build_tests_zip.py, changelog_section.py, deploy_environment.py, deploy_workspace.py (manual
-                      deploy with the Fabric CLI), docs_tables.py (README and spec tables), spark-test.sh (WSL Spark
-                      runner)
+                      build_tests_zip.py, changelog_section.py, deploy_environment.py, deploy_workspace.py and
+                      manual_deploy.ps1 (manual deploy with the Fabric CLI), docs_tables.py (README and spec tables),
+                      spark-test.sh (WSL Spark runner)
 .github/actions/      upload-to-onelake (composite action used by deploy.yml)
 reference-notebooks/  setup, walkthroughs (core, metadata config, patterns, schema tools, lakehouse, notebook
                       contract, Key Vault, Direct interface, medallion)
