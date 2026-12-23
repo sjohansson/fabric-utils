@@ -280,6 +280,10 @@ helpers in `fabric_utils.utils` (printing, coercion, Key Vault), and `direct_int
 names and lists them in `INJECTED.skipped`; do not call `init()`, which needs a Spark session. Lakehouse tables in
 Runtime 2.0 have deletion vectors on, so do not write them from delta-rs, Polars or DuckDB in a Python notebook.
 
+[`reference-notebooks/walkthrough-python.ipynb`](reference-notebooks/walkthrough-python.ipynb) installs the wheel,
+checks the import and walks through these helpers in a Python notebook. The manual deploy scripts import it with the
+Python kernel and copy the wheel to `Files/python` of the lakehouse, where the notebook finds it.
+
 ## Local development
 
 The toolchain is Astral's: [uv](https://docs.astral.sh/uv/) for Python, the environment and the lock file, ruff for
@@ -371,7 +375,7 @@ scripts/              build.ps1 (local wheel), setup.ps1 (dev setup), release.ps
                       spark-test.sh (WSL Spark runner)
 .github/actions/      upload-to-onelake (composite action used by deploy.yml)
 reference-notebooks/  setup, walkthroughs (core, metadata config, patterns, schema tools, lakehouse, notebook
-                      contract, Key Vault, Direct interface, medallion)
+                      contract, Key Vault, Direct interface, medallion, Python notebook)
                       and the in-Fabric test notebooks (test-setup, test-runner)
 docs/                 glossary, concepts, maintenance, troubleshooting, delivery, result, verification
 specs/                architecture, conventions, testing notes and the roadmap

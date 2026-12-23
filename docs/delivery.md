@@ -377,14 +377,17 @@ Every step checks first, so the same command refreshes an existing workspace aft
    can see, when there is none. An existing workspace keeps its capacity.
 3. **Lakehouse**: creates a schema-enabled lakehouse (`--lakehouse`, default `fabric_utils`). It becomes the
    default lakehouse of every notebook.
-4. **Tests ZIP**: uploads `dist/fabric_utils_tests.zip` to `Files/python/` of that lakehouse, where
-   `test-setup.ipynb` reads it.
+4. **Tests ZIP and wheel**: uploads `dist/fabric_utils_tests.zip` to `Files/python/` of that lakehouse, where
+   `test-setup.ipynb` reads it, and the wheel beside it. The copy of the wheel is for Python notebooks, which
+   cannot use an Environment: `walkthrough-python.ipynb` installs the newest wheel in that folder with `%pip`.
 5. **Environment**: imports an Environment (`--environment`, default `fabric_utils`) whose definition holds the
    newest `dist/fabric_utils-*.whl` as its only custom library. `fab import` publishes it and waits. The script
    then polls until the published library list contains the wheel and checks that the published runtime is 2.0.
    An existing Environment staged on another runtime is set to 2.0 before the import.
 6. **Notebooks**: imports every `reference-notebooks/*.ipynb` under its file name, with the lakehouse as default
-   lakehouse and the Environment attached. Existing notebooks are overwritten.
+   lakehouse and the Environment attached. Existing notebooks are overwritten. A notebook whose metadata names the
+   Python kernel (`kernel_info.name` is `jupyter`, as in `walkthrough-python.ipynb`) keeps that kernel and gets the
+   lakehouse only.
 7. **Tests**: with `--run-tests`, runs `test-runner` through `fab job run` with `expected_version` set to the
    wheel's version, and fails when the job does.
 
@@ -410,6 +413,8 @@ Things to know:
 
 - **The script owns the Environment.** Each run replaces its definition, so libraries added in the portal are
   removed and older `fabric_utils` wheels disappear with them.
+- **Old wheels stay in the lakehouse.** Each deploy adds its wheel to `Files/python/` and removes none.
+  `walkthrough-python.ipynb` takes the newest file; delete the others when the folder grows.
 - **It builds nothing.** It deploys what is in `dist/`. A wheel built by `uv build` carries a `+local`
   version part; `build.ps1` builds a public `X.Y.Z.devYYYYMMDDHHMMSS` version instead, which is the one to upload.
 - **What it does not create**: the Variable Library and Key Vault that the Direct interface and Key Vault
@@ -444,8 +449,10 @@ creates the workspace, its workspace identity and the Environment, then stages t
 
 It imports the wheel as the Environment's only custom library and publishes. Afterwards it compares the published
 Spark compute with these settings. If the import dropped them, it stages them again and publishes a second time.
-Then it creates the schema-enabled lakehouse, uploads the tests ZIP to `Files/python/`, creates an empty Variable
-Library named `variables` when there is none, and imports the notebooks attached to the lakehouse and the Environment.
+Then it creates the schema-enabled lakehouse, uploads the tests ZIP and the wheel to `Files/python/`, creates an
+empty Variable Library named `variables` when there is none, and imports the notebooks attached to the lakehouse and
+the Environment. The Python notebook `walkthrough-python.ipynb` gets the lakehouse only and installs the wheel from
+`Files/python/`, because a Python notebook cannot use an Environment.
 It never changes an existing Variable Library; `manual_deploy_direct.ps1` fills it.
 `Get-Help .\scripts\manual_deploy.ps1 -Full` lists every parameter.
 

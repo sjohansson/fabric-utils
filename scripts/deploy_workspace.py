@@ -4,10 +4,12 @@ One run creates whatever is missing and refreshes the rest, so it is safe to rep
 
 1. **Workspace**    ``fab mkdir <workspace>.Workspace -P capacityname=<capacity>`` (only when it does not exist)
 2. **Lakehouse**    schema-enabled, the default lakehouse of every notebook
-3. **Tests ZIP**    ``dist/fabric_utils_tests.zip`` to ``Files/python/`` of that lakehouse
+3. **Files**        ``dist/fabric_utils_tests.zip`` and the wheel to ``Files/python/`` of that lakehouse; the wheel
+   is there for Python notebooks, which install it with ``%pip`` because they cannot use an Environment
 4. **Environment**  ``fab import`` of a definition that holds the local wheel; the CLI publishes it and waits.
    The script then checks that the published Environment lists the wheel and runs Runtime 2.0
 5. **Notebooks**    every ``reference-notebooks/*.ipynb``, attached to the lakehouse and the Environment
+   (a Python notebook gets the lakehouse only)
 6. **Tests**        with ``--run-tests``, runs ``test-runner`` through ``fab job run``
 
 The wheel and the tests ZIP are the ones already in ``dist/`` (``scripts/build.ps1`` or ``nox -s build``);
@@ -59,6 +61,7 @@ __all__ = [
     'stage_environment',
     'stage_notebook',
     'upload_tests_zip',
+    'upload_wheel',
     'wait_for_environment',
     'wheel_version',
 ]
@@ -68,8 +71,11 @@ DIST = ROOT / 'dist'
 NOTEBOOKS = ROOT / 'reference-notebooks'
 WHEEL_PREFIX = 'fabric_utils-'
 TESTS_ZIP_NAME = 'fabric_utils_tests.zip'
-# reference-notebooks/test-setup.ipynb reads /lakehouse/default/Files/python/fabric_utils_tests.zip.
+# reference-notebooks/test-setup.ipynb reads /lakehouse/default/Files/python/fabric_utils_tests.zip, and
+# walkthrough-python.ipynb installs the newest fabric_utils wheel it finds in the same folder.
 TESTS_FOLDER = 'Files/python'
+# kernel_info.name of a Fabric Python notebook (no Spark). Such a notebook cannot use an Environment.
+PYTHON_KERNEL = 'jupyter'
 TEST_NOTEBOOK = 'test-runner'
 RUNTIME_VERSION = '2.0'
 # Inline Create Item with definition: the wheel travels base64-encoded in a JSON body.
@@ -325,15 +331,29 @@ def _exists(fab: Fab, path: str) -> bool:
         raise
 
 
-def upload_tests_zip(fab: Fab, workspace: str, lakehouse: str, tests_zip: Path) -> str:
-    """Upload the tests archive to ``Files/python`` of the lakehouse and return its OneLake path."""
+def _upload_file(fab: Fab, workspace: str, lakehouse: str, source: Path, name: str) -> str:
+    """Copy *source* to ``Files/python/<name>`` of the lakehouse, replacing an older copy, and return that path."""
     folder = f'{workspace}.Workspace/{lakehouse}.Lakehouse/{TESTS_FOLDER}'
     if not _exists(fab, folder):
         fab.change('mkdir', folder)
-    target = f'{folder}/{TESTS_ZIP_NAME}'
-    _log(f'uploading {tests_zip.name} ({tests_zip.stat().st_size} bytes) to {TESTS_FOLDER}')
-    fab.change('cp', str(tests_zip), target, '-f')
+    target = f'{folder}/{name}'
+    _log(f'uploading {source.name} ({source.stat().st_size} bytes) to {TESTS_FOLDER}')
+    fab.change('cp', str(source), target, '-f')
     return target
+
+
+def upload_tests_zip(fab: Fab, workspace: str, lakehouse: str, tests_zip: Path) -> str:
+    """Upload the tests archive to ``Files/python`` of the lakehouse and return its OneLake path."""
+    return _upload_file(fab, workspace, lakehouse, tests_zip, TESTS_ZIP_NAME)
+
+
+def upload_wheel(fab: Fab, workspace: str, lakehouse: str, wheel: Path) -> str:
+    """Upload the wheel to ``Files/python`` of the lakehouse, for Python notebooks, and return its OneLake path.
+
+    A Python notebook cannot use an Environment; ``walkthrough-python.ipynb`` installs the wheel from here with
+    ``%pip``. Wheels of earlier versions stay in the folder, and the notebook takes the newest file.
+    """
+    return _upload_file(fab, workspace, lakehouse, wheel, wheel.name)
 
 
 # ── Environment ────────────────────────────────────────────────────────────
@@ -450,7 +470,11 @@ def attach_notebook(
     lakehouse_name: str,
     environment_id: str,
 ) -> dict[str, Any]:
-    """Return a copy of an ipynb document attached to the default lakehouse and the Environment."""
+    """Return a copy of an ipynb document attached to the default lakehouse and the Environment.
+
+    A Python notebook (``kernel_info.name`` is ``jupyter``) gets the lakehouse only: Fabric has no Environment
+    support for that kernel.
+    """
     attached = json.loads(json.dumps(notebook))
     metadata = attached.setdefault('metadata', {})
     metadata.setdefault('kernel_info', {'name': 'synapse_pyspark'})
@@ -464,7 +488,10 @@ def attach_notebook(
         'default_lakehouse_workspace_id': workspace_id,
         'known_lakehouses': [{'id': lakehouse_id}],
     }
-    dependencies['environment'] = {'environmentId': environment_id, 'workspaceId': workspace_id}
+    if metadata['kernel_info'].get('name') == PYTHON_KERNEL:
+        dependencies.pop('environment', None)
+    else:
+        dependencies['environment'] = {'environmentId': environment_id, 'workspaceId': workspace_id}
     return attached
 
 
@@ -535,6 +562,7 @@ def deploy_workspace(
     }
     if tests_zip is not None:
         result['testsZip'] = upload_tests_zip(fab, workspace, lakehouse, tests_zip)
+    result['wheelFile'] = upload_wheel(fab, workspace, lakehouse, wheel)
     with tempfile.TemporaryDirectory(prefix='fabric-utils-deploy-') as tmp:
         stage = Path(tmp)
         environment_id = deploy_environment(
