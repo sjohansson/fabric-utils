@@ -9,6 +9,7 @@
 #              "<N> Spark-marked tests executed against a live session." line (N > 0) printed by
 #              tests/conftest.py, which counts the Spark-marked tests whose call phase ran.
 #              tests/scripts (delivery scripts) run as part of the same pytest invocation.
+#              The Delta jars are cached and resolved, with retries, in a step before pytest.
 #   test-core-py312  pytest -m "not spark and not fabric" on Python 3.12 (Fabric Python notebook kernel)
 #
 # Tooling: uv installs Python (.python-version, or the job's python-version) and every package from uv.lock.
@@ -104,6 +105,37 @@ jobs:
 
       - name: Install the locked environment
         run: uv sync --locked
+
+      # Spark resolves the Delta jars from Maven Central when the first session starts. The cache keeps that download
+      # out of most runs; the retry covers a cold cache when Maven Central is briefly unavailable. Without them, one
+      # failed download makes every Spark-marked test error with JAVA_GATEWAY_EXITED.
+      - name: Cache the Delta jars (Ivy)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ivy2.5.2
+          key: ivy-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: ivy-${{ runner.os }}-
+
+      - name: Resolve the Delta jars
+        run: |
+          for delay in 15 30 60 120 0; do
+            if uv run --no-sync python - <<'PY'
+          from delta import configure_spark_with_delta_pip
+          from pyspark.sql import SparkSession
+
+          builder = SparkSession.builder.master('local[1]').config('spark.ui.enabled', 'false')
+          configure_spark_with_delta_pip(builder).getOrCreate().stop()
+          PY
+            then
+              exit 0
+            fi
+            if [ "$delay" -gt 0 ]; then
+              echo "::warning::Spark could not start with the Delta jars; retrying in ${delay}s."
+              sleep "$delay"
+            fi
+          done
+          echo "::error::Spark could not start with the Delta jars after 5 attempts; see the Ivy report above."
+          exit 1
 
       - name: Run pytest (Spark required)
         env:
