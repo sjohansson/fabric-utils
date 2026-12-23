@@ -8,13 +8,11 @@
 
       1. Repository   git checkout, runner script line endings, long paths, OneDrive
       2. Shell        execution policy, environment variables that silently change behaviour
-      3. Python       finds or installs uv, updates it when it is older than required-version in
-                      pyproject.toml, runs "uv sync --locked --group deploy" (uv installs Python
+      3. Python       finds or installs uv, runs "uv sync --locked --group deploy" (uv installs Python
                       3.13 and creates .venv from uv.lock), verifies the Runtime 2.0 pins
       4. Tooling      VS Code extensions the workspace depends on, ODBC driver, the Fabric CLI, optional CLIs
       5. Gates        nox lint, typecheck and tests, plus a wheel build
-      6. Spark (WSL)  installs or updates the distro's own uv, provisions ~/fu-venv and ~/jdk21, then
-                      runs a live Spark + Delta smoke test
+      6. Spark (WSL)  provisions ~/fu-venv and ~/jdk21, then runs a live Spark + Delta smoke test
 
     The repo has no dev container: Spark-marked tests run in a WSL distro through scripts/spark-test.sh,
     because PySpark does not run natively on Windows without winutils.
@@ -27,8 +25,7 @@
     the activation command instead. Exit code is 0 unless a check failed; warnings do not fail.
 
 .PARAMETER CheckOnly
-    Report the current state and install or update nothing. An outdated uv, .venv or ~/fu-venv is a
-    failure, with the command that updates it. Gates and the smoke test still run.
+    Report the current state and install nothing. Gates and the smoke test still run.
 
 .PARAMETER Recreate
     Delete and rebuild .venv and ~/fu-venv, and replace ~/jdk21 if it is not JDK 21.
@@ -185,7 +182,7 @@ else:
         report('FAIL', f'fabric_utils resolves to {location}, not this checkout', 'Run setup with -Recreate')
 '@
 
-    # Runs inside WSL. PowerShell prepends REPO, DISTRO, UV_MIN, CHECK_ONLY, RECREATE, SMOKE and SMOKE_TEST.
+    # Runs inside WSL. PowerShell prepends REPO, DISTRO, CHECK_ONLY, RECREATE, SMOKE and SMOKE_TEST assignments.
     $wslProvision = @'
 set -u
 export PATH="$HOME/.local/bin:$PATH"
@@ -198,29 +195,10 @@ report() { printf '%s|%s|%s\n' "$1" "$2" "${3:-}"; }
 jdk_major() { "$JDK/bin/java" -version 2>&1 | sed -n '1s/.*version "\([0-9]*\).*/\1/p'; }
 venv_minor() { "$VENV/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null; }
 
-uv_version() { uv --version 2>/dev/null | sed -n 's/^uv \([0-9][0-9.]*\).*/\1/p'; }
-# UV_MIN is empty when pyproject.toml declares no minimum; any uv that runs is then good enough.
-uv_current() {
-  local found
-  found="$(uv_version)"
-  [ -n "$found" ] && [ "$(printf '%s\n' "${UV_MIN:-0}" "$found" | sort -V | head -n 1)" = "${UV_MIN:-0}" ]
-}
-
 install_uv() {
-  curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh >/dev/null
-  hash -r
-  command -v uv >/dev/null
-}
-
-update_uv() {
-  local out
-  report STEP "updating uv $(uv_version) in WSL (uv self update)"
-  out="$(uv self update 2>&1)" || printf '%s\n' "$out" | tail -5
-  uv_current && return 0
-  # self update only works for the standalone build; that installer writes to ~/.local/bin, first on PATH here.
-  report STEP 'uv self update was not enough; running the standalone installer'
-  install_uv
-  uv_current
+  command -v uv >/dev/null && return 0
+  report STEP 'installing uv'
+  curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh >/dev/null && command -v uv >/dev/null
 }
 
 install_jdk() {
@@ -300,30 +278,6 @@ if [ "$jdk_ok" = 1 ]; then
   fi
 fi
 
-# -- uv: before the venv, so that -Recreate never deletes a venv that cannot be rebuilt --
-uv_ok=1
-if ! command -v uv >/dev/null; then
-  if [ "$CHECK_ONLY" = 1 ]; then
-    report WARN 'uv is not installed in WSL; skipped the uv.lock and dependency conflict checks' 'Run setup without -CheckOnly'
-    uv_ok=0
-  else
-    report STEP 'installing uv'
-    if ! install_uv; then
-      report FAIL 'could not install uv' 'Install it by hand: https://docs.astral.sh/uv/'
-      exit 0
-    fi
-  fi
-fi
-if [ "$uv_ok" = 1 ] && ! uv_current; then
-  if [ "$CHECK_ONLY" = 1 ] || ! update_uv; then
-    report FAIL "uv $(uv_version) in WSL is older than $UV_MIN, the minimum in pyproject.toml ($(command -v uv))" \
-      "wsl -d $DISTRO -- $(command -v uv) self update (or update it with the package manager that installed it)"
-    uv_ok=0
-    [ "$CHECK_ONLY" = 1 ] || exit 0
-  fi
-fi
-[ "$uv_ok" != 1 ] || report OK "uv $(uv_version) in WSL${UV_MIN:+ (minimum $UV_MIN)}"
-
 # -- Python 3.13 virtual environment, synced from uv.lock --
 if [ "$RECREATE" = 1 ] && [ "$CHECK_ONLY" != 1 ]; then
   report STEP 'removing ~/fu-venv'
@@ -334,23 +288,19 @@ if [ "$CHECK_ONLY" = 1 ]; then
     report FAIL '~/fu-venv is missing or is not Python 3.13' 'Run setup without -CheckOnly'
     exit 0
   fi
-  if [ "$uv_ok" = 1 ]; then
-    if sync_out="$(UV_PROJECT_ENVIRONMENT="$VENV" uv sync --check --locked --project "$REPO" 2>&1)"; then
-      report OK '~/fu-venv matches uv.lock'
-    else
-      printf '%s\n' "$sync_out" | tail -15
-      report FAIL '~/fu-venv does not match uv.lock' 'Run setup without -CheckOnly'
-    fi
-  fi
 else
   if [ -e "$VENV" ] && [ "$(venv_minor)" != 3.13 ]; then
     report FAIL '~/fu-venv exists but is not a working Python 3.13 venv' 'Run setup with -Recreate'
     exit 0
   fi
+  if ! install_uv; then
+    report FAIL 'could not install uv' 'Install it by hand: https://docs.astral.sh/uv/'
+    exit 0
+  fi
   # UV_PROJECT_ENVIRONMENT keeps this Linux environment out of the repo, where .venv is the Windows one.
   report STEP 'uv sync --locked into ~/fu-venv (minutes on the first run)'
   if ! UV_PROJECT_ENVIRONMENT="$VENV" uv sync --quiet --locked --project "$REPO"; then
-    report FAIL 'uv sync --locked into ~/fu-venv failed' 'See the uv error above (uv lock when uv.lock is out of date)'
+    report FAIL 'uv sync --locked into ~/fu-venv failed' 'See the uv error above; uv self update when uv is too old'
     exit 0
   fi
 fi
@@ -360,8 +310,8 @@ report OK "$("$VENV/bin/python" --version) in ~/fu-venv"
 @@VERIFY_PYTHON@@
 VERIFY_PY
 
-if [ "$uv_ok" != 1 ]; then
-  : # reported above; an outdated uv refuses to run in this project
+if ! command -v uv >/dev/null; then
+  report WARN 'uv is not installed in WSL; skipped the dependency conflict check' 'Run setup without -CheckOnly'
 elif pip_out="$(uv pip check --python "$VENV/bin/python" 2>&1)"; then
   report OK 'uv pip check found no conflicts in ~/fu-venv'
 else
@@ -583,57 +533,6 @@ fi
         $Info -and $Info.Major -eq 3 -and $Info.Minor -ge $minPythonMinor -and $Info.Minor -le $maxPythonMinor
     }
 
-    # The minimum uv version comes from tool.uv.required-version, which uv itself enforces and CI installs from.
-    function Get-MinimumUvVersion {
-        $pyproject = Get-Content (Join-Path $repoRoot 'pyproject.toml') -Raw -Encoding UTF8
-        if ($pyproject -match '(?m)^required-version\s*=\s*"\s*>=\s*(\d+(?:\.\d+){1,2})') {
-            return $Matches[1]
-        }
-        return ''
-    }
-
-    function Get-UvVersion {
-        $result = Invoke-Capture 'uv' @('--version')
-        if ($result.Code -eq 0 -and $result.Output -match '(?m)^uv (\d+\.\d+\.\d+)') {
-            return $Matches[1]
-        }
-        return ''
-    }
-
-    function Test-UvCurrent([string]$Minimum) {
-        $found = Get-UvVersion
-        [bool]$found -and (-not $Minimum -or [version]$found -ge [version]$Minimum)
-    }
-
-    # Installers update PATH in the registry, not in this process.
-    function Update-ProcessPath {
-        $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-        $user = [Environment]::GetEnvironmentVariable('Path', 'User')
-        $env:Path = (@($machine, $user, $env:Path) | Where-Object { $_ }) -join ';'
-    }
-
-    function Update-Uv([string]$Minimum) {
-        Write-Step "updating uv $(Get-UvVersion) on Windows (uv self update)"
-        $updated = Invoke-Capture 'uv' @('self', 'update')
-        if ($updated.Code -ne 0) {
-            Write-Tail $updated.Output 5
-        }
-        if (Test-UvCurrent $Minimum) {
-            return $true
-        }
-        # self update only works for the standalone build; setup itself installs uv with winget.
-        if (Test-Command 'winget') {
-            Write-Step 'uv self update was not enough; trying winget upgrade'
-            $upgraded = Invoke-Capture 'winget' @('upgrade', '--id', 'astral-sh.uv', '--exact', '--silent',
-                '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
-            if ($upgraded.Code -ne 0) {
-                Write-Tail $upgraded.Output 5
-            }
-            Update-ProcessPath
-        }
-        return (Test-UvCurrent $Minimum)
-    }
-
     # uv is required: it installs Python 3.13, creates .venv and installs the versions pinned in uv.lock.
     function Initialize-Uv {
         if (-not (Test-Command 'uv')) {
@@ -650,30 +549,16 @@ fi
             if ($installed.Code -ne 0) {
                 Write-Tail $installed.Output 10
             }
-            Update-ProcessPath
+            # Installers update the registry, not this process; pick up their PATH changes.
+            $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+            $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+            $env:Path = (@($machine, $user, $env:Path) | Where-Object { $_ }) -join ';'
         }
         if (-not (Test-Command 'uv')) {
             Add-Result 'FAIL' 'uv is not installed' 'winget install --id astral-sh.uv (https://docs.astral.sh/uv/getting-started/installation/)'
             return $false
         }
-
-        $minimum = Get-MinimumUvVersion
-        if (-not $minimum) {
-            Add-Result 'WARN' 'no minimum uv version found in pyproject.toml; skipped the uv version check' `
-                'Set required-version = ">=X.Y" under [tool.uv]'
-        }
-        if (-not (Test-UvCurrent $minimum) -and ($CheckOnly -or -not (Update-Uv $minimum))) {
-            $source = (Get-Command 'uv').Source
-            $found = Get-UvVersion
-            if ($found) {
-                Add-Result 'FAIL' "uv $found is older than $minimum, the minimum in pyproject.toml ($source)" `
-                    'uv self update (or, when winget installed it: winget upgrade --id astral-sh.uv)'
-            } else {
-                Add-Result 'FAIL' "uv does not run ($source)" 'Reinstall it: winget install --id astral-sh.uv --force'
-            }
-            return $false
-        }
-        Add-Result 'OK' "uv $(Get-UvVersion)$(if ($minimum) { " (minimum $minimum)" })"
+        Add-Result 'OK' (Invoke-Capture 'uv' @('--version')).Output.Trim()
         return $true
     }
 
@@ -702,15 +587,7 @@ fi
             $lock = Invoke-Capture 'uv' @('lock', '--check', '--project', $repoRoot)
             if ($lock.Code -eq 0) {
                 Add-Result 'OK' 'uv.lock matches pyproject.toml'
-                $sync = Invoke-Capture 'uv' @('sync', '--check', '--locked', '--group', 'deploy', '--project', $repoRoot)
-                if ($sync.Code -eq 0) {
-                    Add-Result 'OK' '.venv matches uv.lock'
-                } else {
-                    Write-Tail $sync.Output 15
-                    Add-Result 'FAIL' '.venv does not match uv.lock' 'Run scripts\setup.ps1 without -CheckOnly'
-                }
             } else {
-                Write-Tail $lock.Output 5
                 Add-Result 'FAIL' 'uv.lock does not match pyproject.toml' 'uv lock'
             }
         } else {
@@ -892,7 +769,6 @@ fi
             $flags = @(
                 "REPO='$($repoPath.Replace("'", "'\''"))'"
                 "DISTRO='$($WslDistro.Replace("'", "'\''"))'"
-                "UV_MIN='$(Get-MinimumUvVersion)'"
                 "CHECK_ONLY=$([int][bool]$CheckOnly)"
                 "RECREATE=$([int][bool]$Recreate)"
                 "SMOKE=$([int](-not $SkipTests))"

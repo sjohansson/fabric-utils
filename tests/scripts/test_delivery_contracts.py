@@ -128,16 +128,6 @@ def test_dev_tooling_lives_in_dependency_groups_not_extras():
     assert _read('.python-version').strip() == '3.13'
 
 
-def test_setup_script_can_read_the_minimum_uv_version():
-    required = tomllib.loads(_read('pyproject.toml'))['tool']['uv']['required-version']
-    pattern = re.search(r"\$pyproject -match '([^']+)'", _read('scripts/setup.ps1'))
-    assert pattern
-    # setup.ps1 has no TOML parser: the same pattern must find the version that uv enforces.
-    found = re.search(pattern[1], _read('pyproject.toml'))
-    assert found
-    assert required == f'>={found[1]}'
-
-
 def test_renovate_never_updates_the_runtime_image_pins():
     constraints = tomllib.loads(_read('pyproject.toml'))['tool']['uv']['constraint-dependencies']
     pinned = {item.split('==')[0] for item in constraints}
