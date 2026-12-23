@@ -301,7 +301,7 @@ def _connect_with_token(
 
     def _attempt(attempt: int) -> Any:
         token = credential.get_token(_SQL_SCOPE)
-        attrs_before = {_SQL_COPT_SS_ACCESS_TOKEN: pack_access_token(token.token)}
+        attrs_before: dict[int, Any] = {_SQL_COPT_SS_ACCESS_TOKEN: pack_access_token(token.token)}
         logger.debug('Opening Direct Control connection (attempt %d, login_timeout=%ss)', attempt, login_timeout)
         connection = pyodbc_module.connect(conn_str, attrs_before=attrs_before, timeout=login_timeout, autocommit=True)
         connection.timeout = query_timeout

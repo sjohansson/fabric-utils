@@ -10,6 +10,8 @@ when PySpark is unavailable, as in Fabric Python notebooks.
 """
 
 # ───── Standard Library ─────
+from __future__ import annotations
+
 import base64  # base64 encoding/decoding
 import datetime as dt
 import json  # JSON parsing and serialization

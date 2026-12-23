@@ -22,7 +22,7 @@ The `spark_session` fixture is session-scoped: `local[2]`, Delta extensions, tem
 
 ## Running the Spark suite on Windows
 
-Use WSL (Ubuntu) with a Python 3.13 venv and JDK 21; the `scripts/spark-test.sh` runner sets `JAVA_HOME` and execs pytest from that venv:
+Use WSL (Ubuntu) with JDK 21 and a Python 3.13 venv at `~/fu-venv` built from the lock (`UV_PROJECT_ENVIRONMENT=~/fu-venv uv sync --locked`); the `scripts/spark-test.sh` runner sets `JAVA_HOME` and execs pytest from that venv:
 
 ```sh
 MSYS_NO_PATHCONV=1 wsl -d Ubuntu -- bash /mnt/c/<path-to-repo>/scripts/spark-test.sh tests/unit/test_patterns_hashing.py -q

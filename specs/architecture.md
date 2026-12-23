@@ -67,7 +67,7 @@ Image check, 2026-11-14: the Runtime 2.0 Python inventory ([`Fabric-Python313-CP
 | Package | Floor | In the Runtime 2.0 image |
 | --- | --- | --- |
 | `azure-identity` | 1.17 | 1.25.3 (pip) |
-| `pandas` | 2.2 | 2.3.3 (conda) |
+| `pandas` | 2.2.1 | 2.3.3 (conda) |
 | `pyodbc` | 5.0 | 5.3.0 (conda) |
 | `python-dateutil` | 2.8 | 2.9.0.post0 (conda) |
 | `requests` | 2.31 | 2.34.2 (conda) |
@@ -75,6 +75,8 @@ Image check, 2026-11-14: the Runtime 2.0 Python inventory ([`Fabric-Python313-CP
 | `azure-keyvault-secrets` (`keyvault` extra) | 4.8 | 4.11.0 (pip) |
 
 So a publish normally resolves nothing new from PyPI. The ODBC driver that `pyodbc` loads is not in this inventory and still needs a check in a notebook (`pyodbc.drivers()`). A workspace with outbound access protection cannot reach PyPI at publish time; `docs/delivery.md` describes the offline install. Repeat the check when Microsoft publishes a new Runtime 2.0 inventory or a new runtime.
+
+Development and CI test against the image versions in this table, not the newest releases: `tool.uv.constraint-dependencies` in `pyproject.toml` pins each one in `uv.lock`. The pins do not reach the wheel, which keeps the floors. Update them together with this table. The `pandas` floor is 2.2.1 because 2.2.0 emits a `DeprecationWarning` on import when `pyarrow` is absent.
 
 ## Notebook bootstrap
 

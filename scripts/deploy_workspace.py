@@ -15,7 +15,7 @@ nothing is built here. The Environment is owned by this script: its definition i
 libraries added to it by hand are removed.
 
 Sign in first with ``fab auth login`` (the script starts it when run from a terminal). Install the CLI with
-``pip install -e ".[dev,deploy]"`` or ``scripts/setup.ps1``. CI does not use this script: releases go through
+``uv sync --group deploy`` or ``scripts/setup.ps1``. CI does not use this script: releases go through
 ``deploy.yml`` and ``scripts/deploy_environment.py``.
 
 Examples::
@@ -206,7 +206,7 @@ def find_fab(explicit: str | None = None) -> str:
     if found:
         return found
     raise FabError(
-        'the Fabric CLI (fab) is not installed; run `pip install -e ".[dev,deploy]"` or scripts/setup.ps1 '
+        'the Fabric CLI (fab) is not installed; run `uv sync --group deploy` or scripts/setup.ps1 '
         '(https://microsoft.github.io/fabric-cli/)'
     )
 

@@ -12,6 +12,8 @@ Direct use in notebooks elsewhere:
     from fabric_utils.nb_contract import NotebookResultContract, NotebookRowCounts, RunTimer
 """
 
+from __future__ import annotations
+
 from .nb_contract import (
     CONTRACT_SCHEMA_VERSION,
     COUNTS,

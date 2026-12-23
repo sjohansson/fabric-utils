@@ -596,7 +596,7 @@ def test_cli_token_from_github_oidc_uses_env_ids_and_never_logs_secrets(monkeypa
 
     class CliSession:
         def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
-            if url.startswith('https://login.microsoftonline.com'):
+            if url.startswith('https://login.microsoftonline.com/'):
                 return FakeResponse(200, {'access_token': 'SECRET-ACCESS-TOKEN', 'expires_in': 3600})
             if url.startswith('https://pipelines'):
                 return FakeResponse(200, {'value': 'SECRET-ASSERTION'})

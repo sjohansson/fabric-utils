@@ -1,0 +1,11 @@
+{
+  // The extensions .vscode/settings.json, launch.json and tasks.json rely on; scripts/setup.ps1 installs the same list.
+  "recommendations": [
+    "astral-sh.ty",
+    "charliermarsh.ruff",
+    "DavidAnson.vscode-markdownlint",
+    "ms-python.debugpy",
+    "ms-python.python",
+    "ms-vscode.powershell"
+  ]
+}

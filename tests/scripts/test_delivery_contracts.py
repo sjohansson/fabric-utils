@@ -79,7 +79,7 @@ def test_ci_is_reusable_and_release_requires_it():
 
 def test_release_build_does_not_use_pretend_version():
     release = _read('.github/workflows/release.yml')
-    assert not re.search(r'^\s+SETUPTOOLS_SCM_PRETEND_VERSION:', release, re.M)
+    assert not re.search(r'^\s+SETUPTOOLS_SCM_PRETEND_VERSION:', release, re.MULTILINE)
     assert 'git describe --tags --exact-match' in release
 
 
@@ -87,21 +87,57 @@ def test_release_deploy_switch_and_permissions_are_scoped():
     release = _read('.github/workflows/release.yml')
     deploy_job = release.split('\n  deploy:', 1)[1]
     release_job = release.split('\n  release:', 1)[1].split('\n  deploy:', 1)[0]
-    assert re.search(r'^permissions:\n  contents: read$', release, re.M)
+    assert re.search(r'^permissions:\n  contents: read$', release, re.MULTILINE)
     assert "if: vars.DEPLOY_ON_RELEASE == 'true'" in deploy_job
     assert "if: 'false'" not in deploy_job
-    assert re.search(r'^    permissions:\n      contents: write$', release_job, re.M)
+    assert re.search(r'^    permissions:\n      contents: write$', release_job, re.MULTILINE)
 
 
-def test_ci_uses_project_ruff_pin_and_coverage_gate():
+def test_ci_uses_the_locked_ruff_and_coverage_gate():
     ci = _read('.github/workflows/ci.yml')
-    pyproject = tomllib.loads(_read('pyproject.toml'))
-    ruff_pin = next(item for item in pyproject['project']['optional-dependencies']['dev'] if item.startswith('ruff'))
-    # The exact version is Renovate's to bump; the contract is that it is pinned and that CI reads it from here.
-    assert re.fullmatch(r'ruff==\d+\.\d+\.\d+', ruff_pin), f'ruff must be pinned exactly, got {ruff_pin!r}'
-    assert 'tomllib.load' in ci and 'optional-dependencies' in ci
+    groups = tomllib.loads(_read('pyproject.toml'))['dependency-groups']
+    lock = tomllib.loads(_read('uv.lock'))
+    # The exact version is Renovate's to bump in uv.lock; the contract is that CI runs ruff from the lock.
+    assert [item for item in groups['lint'] if item.startswith('ruff')]
+    assert [package for package in lock['package'] if package['name'] == 'ruff']
+    assert ci.count('uv run --locked --only-group lint ruff') == 2
     assert 'COVERAGE_GATE: "80"' in ci
     assert 'Renovate keeps them current' in ci
+
+
+def test_workflows_install_from_the_lock_and_never_with_pip():
+    ci = _read('.github/workflows/ci.yml')
+    release = _read('.github/workflows/release.yml')
+    # Three jobs install the project environment; each must fail when uv.lock is stale.
+    assert ci.count('uv sync --locked') == 3
+    assert not re.search(r'uv sync(?! --locked)', ci)
+    for workflow in (ci, release, _read('.github/workflows/deploy.yml')):
+        assert 'actions/setup-python' not in workflow
+        assert not re.search(r'(?<!uv )\bpip install\b', workflow)
+    assert 'uv build --wheel --out-dir dist' in release
+
+
+def test_dev_tooling_lives_in_dependency_groups_not_extras():
+    pyproject = tomllib.loads(_read('pyproject.toml'))
+    assert set(pyproject['project']['optional-dependencies']) == {'spark', 'keyvault'}
+    dev = pyproject['dependency-groups']['dev']
+    assert {'include-group': 'lint'} in dev
+    assert {'include-group': 'typecheck'} in dev
+    assert {'include-group': 'test'} in dev
+    assert 'fabric-utils[spark,keyvault]' in dev
+    assert _read('.python-version').strip() == '3.13'
+
+
+def test_renovate_never_updates_the_runtime_image_pins():
+    constraints = tomllib.loads(_read('pyproject.toml'))['tool']['uv']['constraint-dependencies']
+    pinned = {item.split('==')[0] for item in constraints}
+    assert all('==' in item for item in constraints)
+    rules = json.loads(_read('renovate.json'))['packageRules']
+    disabled = [rule for rule in rules if rule.get('enabled') is False and 'matchPackageNames' in rule]
+    assert [set(rule['matchPackageNames']) for rule in disabled] == [pinned]
+    # A later rule would override the disabling one, so no other rule may name these packages.
+    others = [name for rule in rules if rule not in disabled for name in rule.get('matchPackageNames', [])]
+    assert not pinned & set(others)
 
 
 def test_py_typed_is_in_package_data_and_committed():
@@ -115,7 +151,7 @@ def test_deploy_mints_fabric_tokens_from_github_oidc_not_az():
     assert 'az account get-access-token' not in deploy
     assert '--refresh-token-with-az' not in deploy
     assert 'FABRIC_TOKEN' not in deploy
-    assert re.search(r'^permissions:\n(?:  .*\n)*?  id-token: write', deploy, re.M)
+    assert re.search(r'^permissions:\n(?:  .*\n)*?  id-token: write', deploy, re.MULTILINE)
     assert deploy.count('deploy_environment.py --token-from-github-oidc') == 2
     assert deploy.count('AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}') == 2
     assert deploy.count('AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}') == 2
