@@ -1,9 +1,10 @@
-"""Run the code cells of reference-notebooks/walkthrough-python.ipynb in a Python process that has no PySpark.
+"""Run the code cells of reference-notebooks/walkthrough-python.ipynb in a Python process without a Spark session.
 
 ``test_reference_notebooks.py`` checks the cells against the API without running them; this test runs them the way a
-Fabric Python notebook does: no Spark session, and PySpark and Delta cannot be imported. The cells assert what they
-show, so a run that ends is a passed walkthrough. The ``%pip`` cell never runs. The other cells that need Fabric
-(first line ``# Fabric only:``) run only in the second test, against a small fake ``notebookutils``.
+Fabric Python notebook does. No kernel of that kind has a Spark session, but what can be imported differs, so the
+cells run with PySpark and Delta blocked, and with only Delta blocked, which is what the Fabric Python kernel has.
+The cells assert what they show, so a run that ends is a passed walkthrough. The ``%pip`` cell never runs. The other
+cells that need Fabric (first line ``# Fabric only:``) run against a small fake ``notebookutils``.
 """
 
 from __future__ import annotations
@@ -25,17 +26,17 @@ pytestmark = pytest.mark.skipif(
     not NOTEBOOK.is_file(), reason='Reference notebooks are not included in the in-Fabric test archive'
 )
 
-# Runs in a child process: blocks PySpark, optionally installs a fake notebookutils, then executes the cells it gets
-# on stdin in one namespace, as a notebook kernel would.
+# Runs in a child process: blocks the modules named in argv[1], optionally installs a fake notebookutils, then
+# executes the cells it gets on stdin in one namespace, as a notebook kernel would.
 RUNNER = """
 import json
 import sys
 import types
 
-sys.modules['pyspark'] = None
-sys.modules['delta'] = None
+for blocked in filter(None, sys.argv[1].split(',')):
+    sys.modules[blocked] = None
 
-if sys.argv[1] == 'fabric':
+if sys.argv[2] == 'fabric':
     workspace = '11111111-1111-1111-1111-111111111111'
     artifact = {
         'displayName': 'storage',
@@ -81,10 +82,13 @@ def _code_cells() -> list[str]:
     return [''.join(cell['source']) for cell in _notebook()['cells'] if cell['cell_type'] == 'code']
 
 
-def _run(mode: str, cells: list[str], tmp_path: Path) -> dict[str, str]:
-    """Execute *cells* in a child process and return its marked output lines, keyed by marker."""
+def _run(cells: list[str], tmp_path: Path, *, blocked: str = 'pyspark,delta', mode: str = 'local') -> dict[str, str]:
+    """Execute *cells* in a child process and return its marked output lines, keyed by marker.
+
+    *blocked* names the modules the child cannot import; *mode* ``fabric`` installs the fake ``notebookutils``.
+    """
     completed = subprocess.run(
-        [sys.executable, '-c', RUNNER, mode],
+        [sys.executable, '-c', RUNNER, blocked, mode],
         input=json.dumps(cells),
         capture_output=True,
         text=True,
@@ -118,12 +122,40 @@ def test_the_install_cell_comes_first_and_is_the_only_magic():
 def test_the_walkthrough_runs_without_pyspark(tmp_path):
     cells = [source for source in _code_cells() if not source.startswith(FABRIC_ONLY)]
 
-    report = json.loads(_run('local', cells, tmp_path)['REPORT'])
+    report = json.loads(_run(cells, tmp_path)['REPORT'])
 
     assert report['success'] is True
-    assert report['extras']['sparkInstalled'] is False
+    assert report['extras']['pysparkInstalled'] is False
+    assert report['extras']['sparkNamesInjected'] is False
     assert report['extras']['directChecked'] is False
     assert report['extras']['python'].startswith(f'{sys.version_info.major}.{sys.version_info.minor}.')
+
+
+def test_the_walkthrough_runs_when_pyspark_is_installed_without_delta(tmp_path):
+    """Regression: the Fabric Python kernel has PySpark but no Delta, and section 10 expected an ``ImportError``.
+
+    There the Spark helpers import and then fail for lack of a session, so the cell raised ``AssertionError``
+    ('patterns.merge_into should need PySpark') and the report cells never ran.
+    """
+    pytest.importorskip('pyspark')
+    cells = [source for source in _code_cells() if not source.startswith(FABRIC_ONLY)]
+
+    report = json.loads(_run(cells, tmp_path, blocked='delta')['REPORT'])
+
+    assert report['success'] is True
+    assert report['extras']['pysparkInstalled'] is True
+    assert report['extras']['sparkNamesInjected'] is False
+
+
+def test_the_walkthrough_runs_when_pyspark_and_delta_are_installed(tmp_path):
+    pytest.importorskip('pyspark')
+    pytest.importorskip('delta')
+    cells = [source for source in _code_cells() if not source.startswith(FABRIC_ONLY)]
+
+    report = json.loads(_run(cells, tmp_path, blocked='')['REPORT'])
+
+    assert report['success'] is True
+    assert report['extras']['sparkNamesInjected'] is True
 
 
 def test_the_fabric_cells_run_against_a_fake_notebookutils(tmp_path):
@@ -132,7 +164,7 @@ def test_the_fabric_cells_run_against_a_fake_notebookutils(tmp_path):
     assert sum(source.startswith(FABRIC_ONLY) for source in cells) >= 4
     assert 'exit_base64' in cells[-1]
 
-    output = _run('fabric', cells, tmp_path)
+    output = _run(cells, tmp_path, blocked='delta', mode='fabric')
 
     exit_value = json.loads(base64.b64decode(output['EXIT']))
     assert exit_value['success'] is True

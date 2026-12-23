@@ -11,7 +11,7 @@ cells run on small `spark.createDataFrame` samples.
 `walkthrough-python.ipynb` is the one **Python notebook** (no Spark). It carries the Python kernel in its metadata,
 installs the wheel with `%pip` because that kernel cannot use an Environment, and asserts what it shows, so it also
 serves as the check that the library runs there. `tests/unit/test_walkthrough_python.py` runs its cells in a process
-without PySpark.
+without a Spark session, with and without PySpark installed.
 
 ## Tutorials
 
