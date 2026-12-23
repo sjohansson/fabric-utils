@@ -286,8 +286,8 @@ image provides.
 
 ## Local helper scripts
 
-These are optional and CI does not use them. The `.ps1` scripts run on Windows (`manual_deploy.ps1` needs
-PowerShell 7); `deploy_workspace.py` runs anywhere.
+These are optional and CI does not use them. The `.ps1` scripts run on Windows (`manual_deploy.ps1`
+and `manual_deploy_direct.ps1` need PowerShell 7); `deploy_workspace.py` runs anywhere.
 
 ### `scripts/setup.ps1`: set up a development machine
 
@@ -295,14 +295,16 @@ Safe to re-run: every step checks first and changes only what is missing or stal
 
 1. **Repository**: git checkout, runner script line endings, long paths, OneDrive.
 2. **Shell**: execution policy and environment variables that silently change behaviour.
-3. **Python**: finds uv or installs it with winget, then runs `uv sync --locked --group deploy`: uv installs Python
-   3.13, creates `.venv` and installs the versions in `uv.lock`. Verifies the Runtime 2.0 pins. The `deploy`
-   dependency group is the Fabric CLI (`ms-fabric-cli`), which `deploy_workspace.py` drives.
+3. **Python**: finds uv or installs it with winget. When uv is older than `required-version` in `pyproject.toml`, it
+   runs `uv self update`, then `winget upgrade` if that was not enough. Then runs `uv sync --locked --group deploy`:
+   uv installs Python 3.13, creates `.venv` and installs the versions in `uv.lock`. Verifies the Runtime 2.0 pins.
+   The `deploy` dependency group is the Fabric CLI (`ms-fabric-cli`), which `deploy_workspace.py` drives.
 4. **Tooling**: VS Code extensions the workspace depends on, the ODBC driver, the Fabric CLI (installed, signed in or
    not), optional CLIs.
 5. **Gates**: nox lint, typecheck and tests, plus a wheel build.
-6. **Spark (WSL)**: installs uv in the distro, syncs `~/fu-venv` from `uv.lock`, provisions `~/jdk21`, then runs a
-   live Spark and Delta smoke test.
+6. **Spark (WSL)**: installs uv in the distro, or updates it when it is older than the same minimum (`uv self update`,
+   then the standalone installer). The Windows and WSL copies of uv are separate. Then syncs `~/fu-venv` from
+   `uv.lock`, provisions `~/jdk21` and runs a live Spark and Delta smoke test.
 
 There is no dev container. Spark-marked tests run in a WSL distro through `scripts/spark-test.sh`, because PySpark
 does not run natively on Windows without winutils.
@@ -312,7 +314,7 @@ shell and prints the activation command. The exit code is 0 unless a check faile
 
 | Parameter | Effect |
 | --- | --- |
-| `-CheckOnly` | Report state, install nothing. Gates and the smoke test still run. |
+| `-CheckOnly` | Report state, install or update nothing. An outdated uv, `.venv` or `~/fu-venv` fails, with the command that updates it. Gates and the smoke test still run. |
 | `-Recreate` | Delete and rebuild `.venv` and `~/fu-venv`; replace `~/jdk21` if it is not JDK 21. |
 | `-SkipWsl` | Skip the WSL section (Spark tests then cannot run locally). |
 | `-SkipTests` | Skip the gates and the Spark smoke test. |
@@ -473,3 +475,30 @@ Limits, from
 
 Not verified: whether the script's next run, which replaces the Environment definition, also removes a wheel
 uploaded in Quick mode. After a run, check the Quick-mode list and remove stale `fabric_utils` wheels by hand.
+
+### `scripts/manual_deploy_direct.ps1`: deploy the DIRECT database
+
+Deploys the latest release of [DIRECT](https://github.com/data-engine-thinking/DIRECT), the orchestration database
+that `direct_interface` uses, to a SQL database in an existing workspace. Run `manual_deploy.ps1` first when the
+workspace does not exist. It needs PowerShell 7, the Fabric CLI and SqlPackage
+(`dotnet tool install --global Microsoft.SqlPackage`).
+
+```powershell
+.\scripts\manual_deploy_direct.ps1                                       # workspace fabric-utils, database direct
+.\scripts\manual_deploy_direct.ps1 -Workspace <name> -Release v2.2.3     # another workspace, a fixed release
+```
+
+It downloads `Direct_Framework.dacpac` and `master.dacpac` from the GitHub release and checks their SHA-256 digests.
+It creates the SQL database (`-Database`, default `direct`) when it is missing, then publishes the dacpac. A second
+run upgrades the database in place: SqlPackage stops on possible data loss and does not drop objects that are not in
+the dacpac.
+
+- **Two sign-ins.** `fab` does not hand out its token, so SqlPackage signs in to the database itself, in a browser.
+  `-Authentication Default` uses the Azure credential chain instead, for example an `az login` session.
+- **Collation.** A new database gets the dacpac's case-sensitive collation. The Fabric default is case-insensitive
+  and cannot be changed later, so the script warns when an existing database differs.
+- **Version.** The procedure wrappers target the DIRECT version named in the
+  [Direct interface readme](../src/fabric_utils/direct_interface/readme.md#direct-compatibility). Pass `-Release` to
+  deploy exactly that one.
+- **What is left to do.** The script prints the values for `direct_control_server` and `direct_control_database`. Put
+  them in the Variable Library and give the notebook's identity access to the database.
