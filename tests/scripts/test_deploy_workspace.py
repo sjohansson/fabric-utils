@@ -159,6 +159,7 @@ def test_fresh_workspace_creates_every_prerequisite_in_order(inputs):
         ['mkdir', 'ws.Workspace/lh.Lakehouse'],
         ['mkdir', 'ws.Workspace/lh.Lakehouse/Files/python'],
         ['cp', str(inputs.tests_zip)],
+        ['cp', str(inputs.wheel)],
         ['import', 'ws.Workspace/env.Environment'],
         ['import', 'ws.Workspace/setup.Notebook'],
         ['import', 'ws.Workspace/test-runner.Notebook'],
@@ -166,6 +167,8 @@ def test_fresh_workspace_creates_every_prerequisite_in_order(inputs):
     assert changes[0][2:] == ['-P', 'capacityname=cap1']
     assert changes[1][2:] == ['-P', 'enableSchemas=true']
     assert changes[3][2:] == ['ws.Workspace/lh.Lakehouse/Files/python/fabric_utils_tests.zip', '-f']
+    assert changes[4][2:] == [f'ws.Workspace/lh.Lakehouse/Files/python/{WHEEL}', '-f']
+    assert result['wheelFile'] == f'ws.Workspace/lh.Lakehouse/Files/python/{WHEEL}'
     assert result['workspace'] == {'name': 'ws', 'id': WS}
     assert result['environment'] == {'name': 'env', 'id': ENV, 'wheel': WHEEL}
     assert result['notebooks'] == ['setup', 'test-runner']
@@ -219,6 +222,31 @@ def test_attach_notebook_leaves_the_source_document_untouched():
     assert source == {'cells': [{'source': ['x = 1']}], 'metadata': {'kernelspec': {'name': 'custom'}}}
     assert attached['cells'] == source['cells']
     assert attached['metadata']['kernelspec'] == {'name': 'custom'}
+
+
+def test_a_python_notebook_keeps_its_kernel_and_gets_no_environment():
+    """Fabric has no Environment support for the Python kernel; the lakehouse is still attached."""
+    kernel = {'name': 'jupyter', 'jupyter_kernel_name': 'python3.12'}
+    source = {
+        'cells': [],
+        'metadata': {'kernel_info': kernel, 'dependencies': {'environment': {'environmentId': 'old'}}},
+    }
+
+    attached = dw.attach_notebook(source, workspace_id=WS, lakehouse_id=LH, lakehouse_name='lh', environment_id=ENV)
+
+    assert attached['metadata']['kernel_info'] == kernel
+    assert set(attached['metadata']['dependencies']) == {'lakehouse'}
+    assert attached['metadata']['dependencies']['lakehouse']['default_lakehouse'] == LH
+
+
+def test_the_wheel_is_uploaded_for_python_notebooks_without_the_tests_zip(inputs):
+    fake = FakeFab()
+
+    result = _deploy(fake, inputs, tests_zip=None)
+
+    assert 'testsZip' not in result
+    assert ['mkdir', 'ws.Workspace/lh.Lakehouse/Files/python'] in fake.commands('mkdir')
+    assert fake.commands('cp') == [['cp', str(inputs.wheel), f'ws.Workspace/lh.Lakehouse/Files/python/{WHEEL}', '-f']]
 
 
 def test_existing_workspace_is_reused_and_nothing_is_recreated(inputs):
@@ -459,6 +487,7 @@ def test_main_prints_the_summary_as_json(inputs, monkeypatch, capsys):
 def test_every_reference_notebook_is_a_valid_import_source(tmp_path):
     sources = sorted((ROOT / 'reference-notebooks').glob('*.ipynb'))
     assert dw.TEST_NOTEBOOK in {path.stem for path in sources}
+    python_notebooks: list[str] = []
 
     for source in sources:
         folder = dw.stage_notebook(
@@ -467,7 +496,14 @@ def test_every_reference_notebook_is_a_valid_import_source(tmp_path):
         staged = json.loads((folder / 'notebook-content.ipynb').read_text(encoding='utf-8'))
         original = json.loads(source.read_text(encoding='utf-8'))
         assert staged['cells'] == original['cells']
-        assert staged['metadata']['dependencies']['environment']['environmentId'] == ENV
+        dependencies = staged['metadata']['dependencies']
+        assert dependencies['lakehouse']['default_lakehouse'] == LH
+        if staged['metadata']['kernel_info']['name'] == dw.PYTHON_KERNEL:
+            python_notebooks.append(source.stem)
+            assert 'environment' not in dependencies
+        else:
+            assert dependencies['environment']['environmentId'] == ENV
+    assert python_notebooks == ['walkthrough-python']
 
 
 def test_deploy_group_pins_the_fabric_cli_and_stays_out_of_core_and_dev():

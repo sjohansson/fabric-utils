@@ -20,9 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `scripts/manual_deploy_direct.ps1` deploys the latest DIRECT release to a SQL database (default name `direct`) in a Fabric workspace and stores its connection settings in the Variable Library `variables`, where `direct_interface` looks for them.
 - `scripts/manual_deploy.ps1` creates an empty Variable Library named `variables` when it is missing, and a workspace identity when the workspace has none (`-NoWorkspaceIdentity` skips it).
+- `walkthrough-python.ipynb`, a reference notebook for Fabric Python notebooks (no Spark). It installs the wheel with `%pip`, checks that the import loads no Spark or database driver, and walks through `inject()` without `init()`, naming, `Result`, the utilities, the exit contract, table names and the lakehouse catalog. Every section asserts what it shows, so a full run is a test of the library on that kernel.
 
 ### Changed
 
+- `scripts/deploy_workspace.py` and `scripts/manual_deploy.ps1` copy the wheel to `Files/python/` of the lakehouse, where Python notebooks install it from, and attach a notebook that names the Python kernel to the lakehouse only, because that kernel cannot use an Environment.
 - `walkthrough-direct-interface.ipynb` runs a complete orchestration without edits: it registers a parent batch, a child batch and two modules with a run order and executable code, starts the batches, lists the child batch and module expected to run next, shows when DIRECT refuses a run, and closes everything in reverse order.
 
 ## [0.2.0] - 2026-12-22

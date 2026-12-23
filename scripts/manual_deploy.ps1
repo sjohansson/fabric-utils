@@ -18,11 +18,14 @@
                       published library list holds the wheel and the published Spark compute matches; when it
                       does not, it stages the settings again and publishes once more
       4. Lakehouse    schema-enabled (default name: storage); dist\fabric_utils_tests.zip is copied to
-                      Files/python, where reference-notebooks\test-setup.ipynb reads it
+                      Files/python, where reference-notebooks\test-setup.ipynb reads it. The wheel is copied there
+                      too, for Python notebooks: they cannot use an Environment, so walkthrough-python.ipynb
+                      installs it from the lakehouse with %pip
       5. Variables    an empty Variable Library named variables, created when missing. An existing one is never changed;
                       scripts\manual_deploy_direct.ps1 fills it with the connection settings of the DIRECT database
       6. Notebooks    every reference-notebooks\*.ipynb, attached to the lakehouse (as default lakehouse) and to
-                      the Environment; an existing notebook of the same name is overwritten
+                      the Environment; an existing notebook of the same name is overwritten. A Python notebook
+                      (kernel_info.name is jupyter) is attached to the lakehouse only
 
     Publish mode. The wheel lands in the Environment's Full-mode custom libraries (observed in a workspace on
     2026-12-22). Full mode resolves dependencies, so the publish takes minutes, and each new notebook session spends
@@ -127,8 +130,11 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
 $RuntimeVersion = '2.0'
-# reference-notebooks/test-setup.ipynb reads /lakehouse/default/Files/python/fabric_utils_tests.zip.
+# reference-notebooks/test-setup.ipynb reads /lakehouse/default/Files/python/fabric_utils_tests.zip, and
+# walkthrough-python.ipynb installs the newest fabric_utils wheel it finds in the same folder.
 $TestsFolder = 'Files/python'
+# kernel_info.name of a Fabric Python notebook (no Spark). Such a notebook cannot use an Environment.
+$PythonKernel = 'jupyter'
 $TestsZipName = 'fabric_utils_tests.zip'
 # The name fabric_utils.direct_interface looks for by default; scripts/manual_deploy_direct.ps1 fills the library.
 $VariableLibrary = 'variables'
@@ -464,6 +470,9 @@ try {
     if (-not (Test-FabPath $testsPath)) { Invoke-Fab @('mkdir', $testsPath) | Out-Null }
     Write-Step "uploading $($zipFile.Name) ($($zipFile.Length) bytes) to $Lakehouse/$TestsFolder"
     Invoke-Fab @('cp', $zipFile.FullName, "$testsPath/$TestsZipName", '-f') | Out-Null
+    # Wheels of earlier versions stay in the folder; walkthrough-python.ipynb takes the newest file.
+    Write-Step "uploading $($wheelFile.Name) to $Lakehouse/$TestsFolder for Python notebooks"
+    Invoke-Fab @('cp', $wheelFile.FullName, "$testsPath/$($wheelFile.Name)", '-f') | Out-Null
 
     # ── 5. Variable Library ────────────────────────────────────────────────
     $varPath = "$wsPath/$VariableLibrary.VariableLibrary"
@@ -507,7 +516,11 @@ try {
             $metadata['dependencies'] = $dependencies
         }
         $dependencies['lakehouse'] = ConvertTo-JsonNode $lakehouseDependency
-        $dependencies['environment'] = ConvertTo-JsonNode $environmentDependency
+        if ("$($metadata['kernel_info']['name'])" -eq $PythonKernel) {
+            $dependencies.Remove('environment') | Out-Null
+        } else {
+            $dependencies['environment'] = ConvertTo-JsonNode $environmentDependency
+        }
 
         $folder = Join-Path $script:Stage "notebooks\$($notebook.BaseName).Notebook"
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
@@ -529,6 +542,7 @@ try {
         Wheel       = $wheelFile.Name
         Lakehouse   = "$Lakehouse ($lhId)"
         TestsZip    = "$Lakehouse/$TestsFolder/$TestsZipName"
+        WheelFile   = "$Lakehouse/$TestsFolder/$($wheelFile.Name)"
         Variables   = "$VariableLibrary ($varId)"
         Notebooks   = $imported -join ', '
     } | Format-List | Out-Host
