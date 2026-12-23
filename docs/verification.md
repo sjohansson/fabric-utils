@@ -12,6 +12,8 @@ what has not been checked there yet. Read it before you rely on a helper in prod
 | The medallion walkthrough | The code cells of `walkthrough-medallion.ipynb`, run three times on local Spark | On every pull request |
 | The Python walkthrough | The code cells of `walkthrough-python.ipynb`, in a process without a Spark session: with PySpark and Delta blocked, and with only Delta blocked. The cells that need Fabric run against a fake `notebookutils`; the `%pip` cell does not run | On every pull request, on Python 3.12 and 3.13 |
 | DIRECT database | `DirectWatermarkStore` against a local SQL Server database with the DIRECT dacpac published | By hand, on 2026-12-19 |
+| DIRECT registration | `register_batch` and `register_module` (create, update, failure) and the registration, linking and start cells of `walkthrough-direct-interface.ipynb`, against a local SQL Server database with DIRECT 2.2.3 and 2.2.5 | By hand, on 2026-12-23 |
+| DIRECT procedures | Every `DirectOrchestrator` method against a local SQL Server database with DIRECT 2.2.5: a parent and child batch, a failed run and its rollback statement, the one-call open and close, and module auto-registration on and off | By hand, on 2026-12-23 |
 | Fabric workspace | The unit suite and the `fabric`-marked smoke tests, run by `reference-notebooks/test-runner.ipynb` on the notebook's session. See the next two sections | By hand, on 2026-12-19 |
 
 Open-source Spark and Delta are not the Fabric runtime. Fabric adds `notebookutils`, OneLake, schema-enabled

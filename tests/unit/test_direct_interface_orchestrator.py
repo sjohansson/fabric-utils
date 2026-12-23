@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
@@ -25,6 +26,7 @@ class _FakeClient:
         self.calls.append(
             {
                 'query': query.strip()[:30],
+                'sql': query,
                 'parameters': tuple(parameters),
                 'retryable': retryable,
                 'timeout': timeout,
@@ -209,6 +211,7 @@ def test_procedure_flags_propagate_to_client():
     assert response.metadata['retryable'] is True
     assert client.calls[0] == {
         'query': 'EXEC omd.Idempotent',
+        'sql': 'EXEC omd.Idempotent',
         'parameters': (1, 2),
         'retryable': True,
         'timeout': 45,
@@ -294,3 +297,130 @@ def test_end_batch_module_instances_without_results_sends_null():
     DirectOrchestrator(client=client).end_batch_module_instances(7, None, 'Failure')
 
     assert client.calls[0]['parameters'][:3] == (7, None, 'Failure')
+
+
+# ---------------------------------------------------------------------------
+# Registration
+# ---------------------------------------------------------------------------
+def _sent_arguments(client: _FakeClient) -> dict[str, object]:
+    """Pair each ``@Name = ?`` in the executed SQL with the value bound to it."""
+    names = re.findall(r'@(\w+)\s*=\s*\?', client.calls[0]['sql'])
+    return dict(zip(names, client.calls[0]['parameters'], strict=True))
+
+
+def test_register_batch_defaults_match_the_procedure():
+    client = _FakeClient(payload={'SuccessIndicator': 'Y', 'Metadata': {'BatchId': 12}})
+
+    response = DirectOrchestrator(client=client).register_batch('DAILY_LOAD')
+
+    assert response.success is True
+    assert response.metadata['procedure'] == 'omd.RegisterBatch'
+    assert response.metadata['BatchId'] == 12
+    assert _sent_arguments(client) == {
+        'BatchCode': 'DAILY_LOAD',
+        'BatchType': None,
+        'BatchFrequency': 'On-demand',
+        'BatchActiveIndicator': 'Y',
+        'BatchDescription': None,
+        'Debug': 'N',
+    }
+
+
+def test_register_batch_binds_every_argument_to_its_parameter():
+    client = _FakeClient(payload={'SuccessIndicator': 'Y', 'Metadata': {'BatchId': '12'}})
+
+    response = DirectOrchestrator(debug=True, client=client).register_batch(
+        'DAILY_LOAD',
+        batch_type='Notebook',
+        batch_frequency='Scheduled',
+        batch_active_indicator='N',
+        batch_description='Nightly load',
+    )
+
+    assert response.metadata['BatchId'] == 12
+    assert _sent_arguments(client) == {
+        'BatchCode': 'DAILY_LOAD',
+        'BatchType': 'Notebook',
+        'BatchFrequency': 'Scheduled',
+        'BatchActiveIndicator': 'N',
+        'BatchDescription': 'Nightly load',
+        'Debug': 'Y',
+    }
+
+
+def test_register_module_defaults_match_the_procedure():
+    client = _FakeClient(payload={'SuccessIndicator': 'Y', 'Metadata': {'ModuleId': 34}})
+
+    response = DirectOrchestrator(client=client).register_module('LOAD_CUSTOMERS', 'STG')
+
+    assert response.success is True
+    assert response.metadata['procedure'] == 'omd.RegisterModule'
+    assert response.metadata['ModuleId'] == 34
+    assert _sent_arguments(client) == {
+        'ModuleCode': 'LOAD_CUSTOMERS',
+        'ModuleAreaCode': 'STG',
+        'ModuleType': 'SQL',
+        'Executable': '',
+        'ModuleDescription': '',
+        'ModuleSourceDataObject': 'N/A',
+        'ModuleTargetDataObject': 'N/A',
+        'ModuleFrequency': 'On-demand',
+        'ModuleActiveIndicator': 'Y',
+        'Debug': 'N',
+    }
+
+
+def test_register_module_binds_every_argument_to_its_parameter():
+    client = _FakeClient(payload={'SuccessIndicator': 'Y', 'Metadata': {'ModuleId': '34'}})
+
+    response = DirectOrchestrator(debug=True, client=client).register_module(
+        'LOAD_CUSTOMERS',
+        module_area_code='INT',
+        module_type='Spark SQL',
+        executable='SELECT 1',
+        module_description='Load customers',
+        module_source_data_object='[dbo].[source]',
+        module_target_data_object='[dbo].[target]',
+        module_frequency='Scheduled',
+        module_active_indicator='N',
+    )
+
+    assert response.metadata['ModuleId'] == 34
+    assert _sent_arguments(client) == {
+        'ModuleCode': 'LOAD_CUSTOMERS',
+        'ModuleAreaCode': 'INT',
+        'ModuleType': 'Spark SQL',
+        'Executable': 'SELECT 1',
+        'ModuleDescription': 'Load customers',
+        'ModuleSourceDataObject': '[dbo].[source]',
+        'ModuleTargetDataObject': '[dbo].[target]',
+        'ModuleFrequency': 'Scheduled',
+        'ModuleActiveIndicator': 'N',
+        'Debug': 'Y',
+    }
+
+
+def test_register_module_derives_success_from_the_module_id():
+    """DIRECT before 2.2.5 returns SuccessIndicator N for a module it has just created."""
+    client = _FakeClient(payload={'SuccessIndicator': 'Y', 'Metadata': {'ModuleId': 34}})
+
+    DirectOrchestrator(client=client).register_module('LOAD_CUSTOMERS', 'STG')
+
+    assert "CASE WHEN @ModuleId IS NOT NULL THEN N'Y'" in client.calls[0]['sql']
+
+
+@pytest.mark.parametrize(
+    ('method', 'arguments', 'procedure'),
+    [
+        ('register_batch', ('DAILY_LOAD',), 'omd.RegisterBatch'),
+        ('register_module', ('LOAD_CUSTOMERS', 'UNKNOWN_AREA'), 'omd.RegisterModule'),
+    ],
+)
+def test_registration_returns_a_failed_result_when_the_procedure_throws(method, arguments, procedure):
+    client = _FakeClient(raise_exc=RuntimeError('FOREIGN KEY constraint'))
+
+    response = getattr(DirectOrchestrator(client=client), method)(*arguments)
+
+    assert response.success is False
+    assert response.error_message == f'{procedure} execution failed'
+    assert 'FOREIGN KEY constraint' in str(response.exception)
