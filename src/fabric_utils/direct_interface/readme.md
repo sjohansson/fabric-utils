@@ -32,7 +32,7 @@ Lifecycle of one run, with the `DirectOrchestrator` method for each step:
 
 ## Setup checklist
 
-1. Deploy the DIRECT database (version 2.2.3) and register your batch and modules; modules are never auto-registered (see [DIRECT compatibility](#direct-compatibility)).
+1. Deploy the DIRECT database (version 2.2.5) and register your batch and modules with `register_batch` and `register_module` (see [Registering batches and modules](#registering-batches-and-modules)). DIRECT also registers unknown codes itself, but only with default attributes (see [DIRECT compatibility](#direct-compatibility)).
 2. Create a Fabric **Variable Library** item named `variables` (or set `direct_control_variable_library` to another name) with the exact variable names `direct_control_server` and `direct_control_database`. Add `direct_control_auth_mode` and the other `direct_control_*` names from the table below only when you need them.
 3. Give the identity that runs the notebook (the workspace identity or the user) access to the database, with permission to execute the `omd` procedures.
 4. Make sure the ODBC Driver 18 for SQL Server is installed (`ODBC Driver 18 for SQL Server` is the driver name the package requests). Check with `import pyodbc; pyodbc.drivers()` in a notebook: the driver is not part of the published Runtime 2.0 package list.
@@ -67,6 +67,22 @@ with DirectDatabaseClient() as client:
 
 After `%run setup` the following are available in notebook globals: `DirectOrchestrator`, `DirectDatabaseClient`, `run_direct_call`, `run_direct_query` and the `direct_interface` module itself.
 
+### Registering batches and modules
+
+```python
+orchestrator.register_batch('DAILY_LOAD', batch_type='Notebook', batch_description='Nightly load')
+orchestrator.register_module(
+    'LOAD_CUSTOMERS', 'STG', module_type='Notebook', module_target_data_object='[dbo].[customers]'
+)
+orchestrator.add_module_to_batch('LOAD_CUSTOMERS', 'DAILY_LOAD', sequence=10)
+```
+
+Each call returns a `Result`; the id is in `metadata['BatchId']` or `metadata['ModuleId']`. Calling again with the same code updates the attributes, with three rules that come from DIRECT:
+
+- The active indicator is only used when the batch or module is new.
+- An update replaces every other attribute, so pass them all: a module argument you leave out resets to its default.
+- An existing batch is left unchanged, and the call still succeeds, when `batch_type` or `batch_description` is `None`.
+
 ## Configuration
 
 Every setting is looked up in this order:
@@ -100,11 +116,11 @@ Tokens are handed to the ODBC driver through the `SQL_COPT_SS_ACCESS_TOKEN` (125
 
 ## DIRECT compatibility
 
-The procedure wrappers target DIRECT 2.2.3. Three properties of that database shape how this package uses it:
+The procedure wrappers target DIRECT 2.2.5. Three properties of that database shape how this package uses it:
 
 - **Connections are autocommit.** DIRECT's procedures manage their own transactions, and three wrappers end in `IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION` to clean up after a failure branch that leaves one open. Under the driver's default implicit transaction that rollback undoes the call's own work and fails with error 266, so an `engine` passed to `DirectDatabaseClient` must be autocommit too. A statement passed to `execute` that writes is therefore committed as it runs: use `BEGIN TRANSACTION` in the statement to make several writes atomic.
 - **The default collation is case-sensitive** (`SQL_Latin1_General_CP1_CS_AS`). Object names, column names and event codes must match exactly: `omd.BATCH`, not `omd.Batch`; `Success`, not `success`.
-- **Modules must be registered.** Unknown batches are registered when `AUTO_REGISTER_BATCHES` is `Y`, but `AUTO_REGISTER_MODULES` cannot work: `omd.CreateModuleInstance` calls `omd.RegisterModule` without the area code `omd.MODULE` requires.
+- **Unknown codes are registered automatically.** `AUTO_REGISTER_BATCHES` and `AUTO_REGISTER_MODULES` are `Y` by default, so a mistyped code in `create_batch_instance` or `create_module_instance` creates a new batch or module instead of failing. An auto-registered module lands in area `MAINT` without an executable, source or target. Register with `register_batch` and `register_module` to set the attributes, and set both settings to `N` in `omd_metadata.FRAMEWORK_METADATA` to reject unknown codes. Before DIRECT 2.2.5 module auto-registration does not work, and an unknown module code always fails.
 
 ## Timeouts, retries and idempotency
 

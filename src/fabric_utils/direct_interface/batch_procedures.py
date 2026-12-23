@@ -31,6 +31,52 @@ def _encode_result_value(value: Any) -> str:
 class BatchProceduresMixin:
     """Direct stored procedure helpers that operate on batches and batch instances."""
 
+    # -- Batch registration ----------------------------------------------
+
+    def register_batch(
+        self: ProcedureInvoker,
+        batch_code: str,
+        batch_type: str | None = None,
+        batch_frequency: str = 'On-demand',
+        batch_active_indicator: str = 'Y',
+        batch_description: str | None = None,
+    ) -> Result[Any]:
+        """Create a batch, or update the attributes of an existing one, via ``omd.RegisterBatch``.
+
+        The id is in ``metadata['BatchId']``, for a new and for an existing batch.
+
+        Parameters
+        ----------
+        batch_code : str
+            Unique code of the batch.
+        batch_type : str | None
+            Type or category of the batch.
+        batch_frequency : str
+            Execution frequency.
+        batch_active_indicator : str
+            ``Y`` or ``N``. Only used for a new batch; DIRECT leaves it unchanged on an existing one.
+        batch_description : str | None
+            Description of the batch.
+
+        Notes
+        -----
+        An update replaces the type, frequency and description together, so pass all three.
+        When the type or description is ``None``, DIRECT leaves an existing batch unchanged and
+        still reports success; pass ``''`` to clear a value.
+        """
+        debug_param = 'Y' if self.debug else 'N'
+        parameters = (
+            batch_code,
+            batch_type,
+            batch_frequency,
+            batch_active_indicator,
+            batch_description,
+            debug_param,
+        )
+        response = self._invoke_procedure(_PROC_REGISTER_BATCH, parameters)
+        coerce_id(response.metadata, 'BatchId')
+        return response
+
     # -- Batch lifecycle -------------------------------------------------
 
     def create_batch_instance(
@@ -266,6 +312,30 @@ class BatchProceduresMixin:
 
 
 # Stored procedure descriptors -------------------------------------------------
+
+_PROC_REGISTER_BATCH: Final[DirectProcedure] = DirectProcedure(
+    name='omd.RegisterBatch',
+    query="""
+DECLARE @BatchId INT;
+DECLARE @SuccessIndicator CHAR(1);
+DECLARE @MessageLog NVARCHAR(MAX);
+EXEC [omd].[RegisterBatch]
+  @BatchCode            = ?,
+  @BatchType            = ?,
+  @BatchFrequency       = ?,
+  @BatchActiveIndicator = ?,
+  @BatchDescription     = ?,
+  @Debug                = ?,
+  @BatchId              = @BatchId OUTPUT,
+  @SuccessIndicator     = @SuccessIndicator OUTPUT,
+  @MessageLog           = @MessageLog OUTPUT;
+SELECT
+  @BatchId AS [Metadata.BatchId],
+  COALESCE(@MessageLog, N'[]') AS [Metadata.MessageLog],
+  COALESCE(@SuccessIndicator, N'N') AS SuccessIndicator
+FOR JSON PATH, WITHOUT_ARRAY_WRAPPER;
+""",
+)
 
 _PROC_CREATE_BATCH_INSTANCE: Final[DirectProcedure] = DirectProcedure(
     name='omd.CreateBatchInstance',

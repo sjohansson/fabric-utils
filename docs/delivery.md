@@ -500,7 +500,7 @@ workspace does not exist. It needs PowerShell 7, the Fabric CLI and SqlPackage
 
 ```powershell
 .\scripts\manual_deploy_direct.ps1                                       # workspace fabric-utils, database direct
-.\scripts\manual_deploy_direct.ps1 -Workspace <name> -Release v2.2.3     # another workspace, a fixed release
+.\scripts\manual_deploy_direct.ps1 -Workspace <name> -Release v2.2.5     # another workspace, a fixed release
 ```
 
 It downloads `Direct_Framework.dacpac` and `master.dacpac` from the GitHub release and checks their SHA-256 digests.

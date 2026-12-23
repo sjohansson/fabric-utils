@@ -18,6 +18,70 @@ __all__ = ['ModuleProceduresMixin']
 class ModuleProceduresMixin:
     """Direct stored procedure helpers that operate on modules and module instances."""
 
+    # -- Module registration -------------------------------------------------
+
+    def register_module(
+        self: ProcedureInvoker,
+        module_code: str,
+        module_area_code: str,
+        module_type: str = 'SQL',
+        executable: str = '',
+        module_description: str = '',
+        module_source_data_object: str = 'N/A',
+        module_target_data_object: str = 'N/A',
+        module_frequency: str = 'On-demand',
+        module_active_indicator: str = 'Y',
+    ) -> Result[Any]:
+        """Create a module, or update the attributes of an existing one, via ``omd.RegisterModule``.
+
+        The id is in ``metadata['ModuleId']``, for a new and for an existing module. Link the
+        module to a batch with :meth:`add_module_to_batch`.
+
+        Parameters
+        ----------
+        module_code : str
+            Unique code of the module.
+        module_area_code : str
+            Area the module belongs to, which must exist in ``omd_metadata.AREA``. DIRECT ships
+            ``HELPER``, ``INT``, ``INTPR``, ``LDA``, ``MAINT``, ``PRES``, ``PSA``, ``STG`` and ``SYNC``.
+        module_type : str
+            Type or category of the module.
+        executable : str
+            Code of the module. DIRECT stores it without checking it; ``omd.RunModule`` runs it as
+            T-SQL inside the DIRECT database.
+        module_description : str
+            Description of the module.
+        module_source_data_object, module_target_data_object : str
+            Source and target object. Write a target that DIRECT rolls back as ``[dbo].[t]``, see
+            :meth:`module_evaluation`.
+        module_frequency : str
+            Execution frequency, which must exist in ``omd_metadata.FREQUENCY``: ``Continuous``,
+            ``Triggered``, ``On-demand`` or ``Scheduled``.
+        module_active_indicator : str
+            ``Y`` or ``N``. Only used for a new module; DIRECT leaves it unchanged on an existing one.
+
+        Notes
+        -----
+        An update replaces all attributes except the active indicator, so an argument left out
+        resets that attribute to its default.
+        """
+        debug_param = 'Y' if self.debug else 'N'
+        parameters = (
+            module_code,
+            module_area_code,
+            module_type,
+            executable,
+            module_description,
+            module_source_data_object,
+            module_target_data_object,
+            module_frequency,
+            module_active_indicator,
+            debug_param,
+        )
+        response = self._invoke_procedure(_PROC_REGISTER_MODULE, parameters)
+        coerce_id(response.metadata, 'ModuleId')
+        return response
+
     def add_module_to_batch(
         self: ProcedureInvoker,
         module_code: str,
@@ -58,9 +122,10 @@ class ModuleProceduresMixin:
         Parameters
         ----------
         module_code : str
-            Module to run, which must already be registered. ``AUTO_REGISTER_MODULES`` does not
-            help: as of DIRECT 2.2.3 it registers without the area code ``omd.MODULE`` requires,
-            so an unknown code returns a failed ``Result``.
+            Module to run, registered with :meth:`register_module`. An unknown code is registered
+            when ``AUTO_REGISTER_MODULES`` is ``Y`` (DIRECT's default), in area ``MAINT`` and without
+            an executable, source or target; with ``N`` it returns a failed ``Result``. DIRECT
+            before 2.2.5 cannot auto-register, so there an unknown code always fails.
         batch_instance_id : int
             Batch instance this run belongs to, ``0`` for a module outside a batch.
         execution_context : str
@@ -99,6 +164,7 @@ class ModuleProceduresMixin:
             is local to it. The statement is T-SQL, such as ``DELETE FROM [dbo].[t] WHERE
             [MODULE_INSTANCE_ID] IN (42)``, so Spark SQL cannot run it as it stands. DIRECT
             quotes a target with no brackets as one name: register ``[dbo].[t]``, not ``dbo.t``.
+            A module without a target (``N/A``) has no rollback statement.
             Either way DIRECT removes the failed instances' load windows during this call.
         """
         debug_param = 'Y' if self.debug else 'N'
@@ -221,6 +287,36 @@ class ModuleProceduresMixin:
 
 
 # Stored procedure descriptors -------------------------------------------------
+
+_PROC_REGISTER_MODULE: Final[DirectProcedure] = DirectProcedure(
+    name='omd.RegisterModule',
+    # Before DIRECT 2.2.5 the procedure returns SuccessIndicator 'N' for a module it has just
+    # created. It throws on every error, so an id means that the registration succeeded.
+    query="""
+DECLARE @ModuleId INT;
+DECLARE @SuccessIndicator CHAR(1);
+DECLARE @MessageLog NVARCHAR(MAX);
+EXEC [omd].[RegisterModule]
+  @ModuleCode             = ?,
+  @ModuleAreaCode         = ?,
+  @ModuleType             = ?,
+  @Executable             = ?,
+  @ModuleDescription      = ?,
+  @ModuleSourceDataObject = ?,
+  @ModuleTargetDataObject = ?,
+  @ModuleFrequency        = ?,
+  @ModuleActiveIndicator  = ?,
+  @Debug                  = ?,
+  @ModuleId               = @ModuleId OUTPUT,
+  @SuccessIndicator       = @SuccessIndicator OUTPUT,
+  @MessageLog             = @MessageLog OUTPUT;
+SELECT
+  @ModuleId AS [Metadata.ModuleId],
+  COALESCE(@MessageLog, N'[]') AS [Metadata.MessageLog],
+  CASE WHEN @ModuleId IS NOT NULL THEN N'Y' ELSE COALESCE(@SuccessIndicator, N'N') END AS SuccessIndicator
+FOR JSON PATH, WITHOUT_ARRAY_WRAPPER;
+""",
+)
 
 _PROC_ADD_MODULE_TO_BATCH: Final[DirectProcedure] = DirectProcedure(
     name='omd.AddModuleToBatch',

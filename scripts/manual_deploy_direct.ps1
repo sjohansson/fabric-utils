@@ -38,7 +38,7 @@
     Name of the SQL database item. Created when it does not exist. Default: direct.
 
 .PARAMETER Release
-    DIRECT release tag to deploy, for example v2.2.3. Default: the latest release.
+    DIRECT release tag to deploy, for example v2.2.5. Default: the latest release.
 
 .PARAMETER TenantId
     Tenant to sign in to (GUID or domain, for example contoso.onmicrosoft.com). Without it the CLI signs in to
@@ -64,9 +64,9 @@
     settings in the Variable Library variables.
 
 .EXAMPLE
-    .\scripts\manual_deploy_direct.ps1 -Workspace fabric-utils-test -Release v2.2.3 -Authentication Default
+    .\scripts\manual_deploy_direct.ps1 -Workspace fabric-utils-test -Release v2.2.5 -Authentication Default
 
-    Deploys DIRECT 2.2.3 to another workspace; SqlPackage reuses the az login session.
+    Deploys DIRECT 2.2.5 to another workspace; SqlPackage reuses the az login session.
 #>
 # Below the help block: Get-Help finds a script's help only when nothing but comments precedes it.
 #Requires -Version 7.2
