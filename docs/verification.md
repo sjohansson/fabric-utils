@@ -63,6 +63,7 @@ your own workspace first.
 | Delivery | Which publish mode a `fab import` of an Environment definition (`Libraries/CustomLibraries/<wheel>`) applies | Run `manual_deploy.ps1` and read the Environment's custom libraries | Verified on 2026-12-22: Full mode. Neither the API nor `fab` 1.9 can choose Quick mode; see "Quick mode by hand" in [delivery.md](delivery.md). Still open: whether that import removes a wheel uploaded in Quick mode by hand |
 | Delivery | That a new Environment created this way runs Runtime 2.0, and that replacing the definition of an existing one keeps its Spark compute settings. The script fails when the published runtime is not 2.0 | The same run; read the Environment's Spark compute page | Open. Microsoft Learn states that new workspaces and Environment items use Runtime 2.0 |
 | Delivery | Whether Fabric accepts a custom library whose file name has a `+local` version part | Deploy a wheel built by `uv build` | Open. `build.ps1` avoids the case |
+| Delivery | `scripts/manual_deploy_direct.ps1` against a workspace: `fab mkdir` of a SQL database with a collation, the connection details from the SQL database API, both SqlPackage sign-in modes, and whether SQL database in Fabric accepts the DIRECT dacpac, which targets SQL Server 2022 | Run it twice, then `run_direct_query('SELECT 1')` from a notebook | Open. On 2026-12-23 the download, the publish of DIRECT 2.2.3 and the upgrade to 2.2.5 ran with a fake `fab` against SQL Server LocalDB |
 
 ## Checked outside a workspace
 

@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/manual_deploy_direct.ps1` deploys the latest DIRECT release to a SQL database (default name `direct`) in a Fabric workspace.
+
 ## [0.2.0] - 2026-12-22
 
 ### Changed
