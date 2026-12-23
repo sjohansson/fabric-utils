@@ -20,8 +20,11 @@ The authoritative sources are `scripts/*.ps1` (see `Get-Help .\scripts\<name>.ps
   minutes and Microsoft recommends it for pipelines and scheduled runs. Quick mode publishes in about 5 seconds and
   installs libraries when a notebook session starts, so it suits iteration
   (<https://learn.microsoft.com/fabric/data-engineering/environment-manage-library#select-publish-mode-for-libraries>).
-  When you upload by hand in the portal you pick the mode. `deploy_environment.py` calls
-  `POST .../staging/publish` and waits for the operation; which mode that call applies has not been verified
+  When you upload by hand in the portal you pick the mode. The scripts cannot pick it, because neither the
+  Environment API nor the Fabric CLI has a publish-mode setting. A `fab import` of an Environment definition (used
+  by `deploy_workspace.py` and `manual_deploy.ps1`) puts the wheel in Full mode; this was seen in a workspace with
+  `manual_deploy.ps1`. `deploy_environment.py` uploads through the staging API instead, then calls
+  `POST .../staging/publish` and waits for the operation. Which mode that path applies has not been verified
   (see [verification.md](verification.md)).
 - **GitHub Environment.** A named deployment target in the GitHub repository settings (`dev`, `test`, `prod`). It
   holds that target's variables and secrets and can require reviewers.
@@ -283,7 +286,8 @@ image provides.
 
 ## Local helper scripts
 
-These are optional and CI does not use them. The `.ps1` scripts run on Windows; `deploy_workspace.py` runs anywhere.
+These are optional and CI does not use them. The `.ps1` scripts run on Windows (`manual_deploy.ps1` needs
+PowerShell 7); `deploy_workspace.py` runs anywhere.
 
 ### `scripts/setup.ps1`: set up a development machine
 
@@ -412,4 +416,60 @@ Things to know:
 - **Not yet run against Fabric.** The command lines are tested against a fake CLI, and the CLI's behaviour was read
   from the source of `ms-fabric-cli` 1.9.0. See the Delivery rows in [verification.md](verification.md).
 
-`uv run --group deploy nox -s deploy_workspace -- --workspace <name>` runs the same script.
+`python -m nox -s deploy_workspace -- --workspace <name>` runs the same script.
+
+### `scripts/manual_deploy.ps1`: the same deploy from PowerShell
+
+A PowerShell 7 (`pwsh`) version of `deploy_workspace.py` without the test run, for people who would rather not
+call Python. It drives the same `fab` commands, with other default names: workspace `fabric-utils`, Environment
+`default`, lakehouse `storage`.
+
+```powershell
+.\scripts\manual_deploy.ps1 -Capacity <capacity-name>                     # first run: creates the workspace
+.\scripts\manual_deploy.ps1 -Build -TenantId contoso.onmicrosoft.com      # rebuild, sign in to that tenant, redeploy
+```
+
+It signs in with `fab auth login` (pass `-TenantId` to choose the tenant, `-ForceLogin` to sign in again). Next it
+creates the workspace and the Environment, then stages the Environment's Spark compute:
+
+- Runtime 2.0.
+- The native execution engine, through the Spark property `spark.native.enabled=true`. The Environment API has no
+  field for the **Acceleration** checkbox, and Microsoft Learn names this property as the other way to enable the
+  engine for an Environment. The checkbox in the portal may therefore stay clear. `-NoNativeEngine` leaves the
+  setting alone.
+- Dynamic executor allocation limited to 1 to 3 executors (`-MinExecutors`, `-MaxExecutors`). Fabric rejects a
+  maximum at or above the pool's node limit, which is low on small capacities.
+
+It imports the wheel as the Environment's only custom library and publishes. Afterwards it compares the published
+Spark compute with these settings. If the import dropped them, it stages them again and publishes a second time.
+Then it creates the schema-enabled lakehouse, uploads the tests ZIP to `Files/python/`, and imports the notebooks
+attached to both. `Get-Help .\scripts\manual_deploy.ps1 -Full` lists every parameter.
+
+The wheel lands in the Environment's **Full mode** custom libraries, as it does with `deploy_workspace.py`. Every
+deploy therefore waits minutes for the publish, and each new notebook session spends 1 to 3 minutes installing the
+snapshot. The script cannot choose Quick mode: the public Environment API and `fab` 1.9 have no publish-mode
+setting.
+
+#### Quick mode by hand
+
+While you iterate on builds, uploading the wheel by hand in Quick mode may be worth it, until the API or `fab`
+lets the scripts choose the mode. A Quick-mode publish takes about 5 seconds, and the wheel installs when the
+notebook session starts.
+
+1. Run `manual_deploy.ps1` once. It creates the workspace, the lakehouse and the notebooks, and puts a Full-mode
+   copy of the wheel in the Environment as the baseline.
+2. For each new build, open the Environment in the portal and go to **Libraries** > **Custom libraries**. Upload the
+   new wheel in **Quick** mode, then publish.
+3. Start a new notebook session. Quick-mode packages install on top of the Full-mode snapshot when the first Python
+   cell runs. A `fabric_utils` wheel in Quick mode replaces the Full-mode one, for that session only.
+
+Limits, from
+[Microsoft Learn](https://learn.microsoft.com/fabric/data-engineering/environment-manage-library#select-publish-mode-for-libraries):
+
+- Quick mode works only in notebooks, not in Spark job definitions. Keep Full mode, which the script sets up, for
+  scheduled or shared runs.
+- The installation log is in Monitoring, not in the notebook.
+- A library cannot be moved from one mode to the other. Remove it from one mode and upload it to the other.
+
+Not verified: whether the script's next run, which replaces the Environment definition, also removes a wheel
+uploaded in Quick mode. After a run, check the Quick-mode list and remove stale `fabric_utils` wheels by hand.
