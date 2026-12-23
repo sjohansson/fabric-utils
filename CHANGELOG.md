@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### Added
 
 - `DirectOrchestrator.register_batch` and `DirectOrchestrator.register_module` create a batch or module, or update an existing one, through `omd.RegisterBatch` and `omd.RegisterModule`. The id is in `metadata['BatchId']` or `metadata['ModuleId']`. `register_module` also reports success for a new module on DIRECT releases before 2.2.5, where the procedure itself reports failure.
