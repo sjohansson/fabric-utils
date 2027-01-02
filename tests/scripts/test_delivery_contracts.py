@@ -105,8 +105,22 @@ def test_release_please_tags_a_draft_with_the_app_token():
     assert config['include-component-in-tag'] is False
     assert config['draft'] is True
     assert config['force-tag-creation'] is True
-    assert config['bump-minor-pre-major'] is True
     assert 'gh release edit "$TAG" --draft=false' in _read('.github/workflows/release.yml')
+
+
+def test_release_please_never_proposes_a_major_version():
+    config = json.loads(_read('release-please-config.json'))
+    manifest = json.loads(_read('.release-please-manifest.json'))
+    # Below 1.0.0 the default strategy with bump-minor-pre-major turns a breaking change into a minor bump, so
+    # 1.0.0 is never proposed. A fix stays a patch bump and a feat a minor bump.
+    assert config['bump-minor-pre-major'] is True
+    assert config.get('versioning', 'default') == 'default'
+    assert not config.get('bump-patch-for-minor-pre-major')
+    for settings in (config, *config['packages'].values()):
+        assert 'release-as' not in settings
+    for overrides in config['packages'].values():
+        assert not {'versioning', 'bump-minor-pre-major', 'bump-patch-for-minor-pre-major'} & overrides.keys()
+    assert set(manifest) == set(config['packages'])
 
 
 def test_commit_types_match_between_release_please_and_the_pr_title_check():

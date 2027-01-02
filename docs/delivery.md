@@ -60,7 +60,9 @@ The commit type decides the changelog heading and the version. The library stays
 | `chore`, `docs`, `test`, `ci`, `build`, `style` | omitted | no release on their own |
 | any type with `!`, or a `BREAKING CHANGE:` footer | also under BREAKING CHANGES | minor |
 
-To force a version, put `Release-As: X.Y.Z` in the body of a commit on `main`.
+A breaking change is a minor bump because of `"bump-minor-pre-major": true` in `release-please-config.json`, so
+release-please never proposes `1.0.0` on its own. To force a version, `1.0.0` included, put `Release-As: X.Y.Z` in
+the body of a commit on `main`.
 
 #### Example
 
