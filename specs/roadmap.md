@@ -234,7 +234,7 @@ Outcome: DIRECT runs and streaming loads use the same building blocks as batch l
 5. **Freeze the public API and release 1.0.0 (S).** Write the public names of every package to
    `specs/public-api.md`, add a test that fails when an `__all__` differs from it, and state the deprecation rule in
    `AGENTS.md` (one minor release with a warning before removal). Until then the library is on `0.y.z` and a minor
-   release may break an API; the changelog marks every such change **Breaking**.
+   release may break an API; the changelog lists every such change under **BREAKING CHANGES**.
 
 ## Not scheduled
 

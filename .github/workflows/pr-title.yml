@@ -1,0 +1,34 @@
+# PR title — require a Conventional Commit title on every pull request to main.
+#
+# Pull requests are squash merged, so the title becomes the commit subject on main. release-please derives the next
+# version and the changelog from it and ignores a subject it cannot parse. The types are the ones in
+# release-please-config.json (tests/scripts/test_delivery_contracts.py compares the two).
+#
+# Separate from ci.yml so that editing a title does not run the test suite again.
+name: PR title
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  conventional:
+    name: Conventional Commit title
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the title
+        env:
+          TITLE: ${{ github.event.pull_request.title }} # untrusted: read it from the environment only
+          TYPES: feat|refactor|deprecated|removed|fix|security|chore|docs|test|ci|build|style
+        run: |
+          if [[ ! "$TITLE" =~ ^($TYPES)(\([^()]+\))?!?:\ [^[:space:]] ]]; then
+            echo "::error::The PR title must be a Conventional Commit, for example 'fix(patterns): escape backticks'. Types: ${TYPES//|/, }."
+            exit 1
+          fi

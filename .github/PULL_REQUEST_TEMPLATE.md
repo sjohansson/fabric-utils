@@ -8,13 +8,13 @@ Describe the user-visible or maintainability change.
 - [ ] Relevant Spark tests
 - [ ] Relevant Fabric verification
 - [ ] Added or updated tests
-- [ ] Added a `[Unreleased]` changelog entry
+- [ ] The PR title is a Conventional Commit and reads as the changelog entry
 - [ ] Regenerated documentation tables
 
 ## Compatibility
 
 - [ ] No breaking API change
-- [ ] Breaking change is documented under `Unreleased`
+- [ ] Breaking change: the title has `!` and the description says how to migrate
 
 ## Verification notes
 

@@ -3,7 +3,6 @@
 # Jobs
 #   lint       ruff check + ruff format --check over src, tests, scripts, noxfile.py
 #   typecheck  ty check (src, scripts, noxfile.py; paths in pyproject.toml)
-#   changelog  (PRs only) warn when CHANGELOG.md [Unreleased] is empty; fail when the heading is missing
 #   test       pytest on Python 3.13 with a Temurin 21 JDK; FABRIC_UTILS_REQUIRE_SPARK=1
 #              turns an unavailable Spark into a hard failure and the log must contain the
 #              "<N> Spark-marked tests executed against a live session." line (N > 0) printed by
@@ -66,23 +65,6 @@ jobs:
 
       - name: ty
         run: uv run --no-sync ty check --output-format github
-
-  changelog:
-    name: Changelog check
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Verify [Unreleased] section
-        run: |
-          set -o pipefail
-          uv run --no-project python scripts/changelog_section.py check-unreleased --allow-empty 2>&1 | tee check.log
-          if grep -q '^warning:' check.log; then
-            echo "::warning file=CHANGELOG.md::CHANGELOG.md [Unreleased] is empty — add notes for this change."
-          fi
 
   test:
     name: Tests (py${{ matrix.python-version }}, Spark 4.1)

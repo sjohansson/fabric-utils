@@ -62,7 +62,7 @@ Work is not done until every item that applies holds:
 - A change to the dependencies in `pyproject.toml` comes with the regenerated `uv.lock` (`uv lock`). CI installs with `--locked` and fails on a stale lock.
 - The Spark suite passes for changes under `patterns/`, `lakehouse/` or `utils/frames.py`.
 - A confirmed defect has a regression test named after it.
-- A user-facing change has an entry under `## [Unreleased]` in `CHANGELOG.md`.
+- A user-facing change has a PR title that reads as its changelog entry (see Commits and changelog). Never edit `CHANGELOG.md` or `.release-please-manifest.json` by hand; release-please writes both.
 - A change to `autorun.FEATURES`, `spark_settings.SETTINGS` or `MetadataConfig` comes with regenerated doc tables.
 - A changed user-facing error message is also changed in `docs/troubleshooting.md`, which quotes the messages verbatim.
 - A change to `direct_interface/` has been run against a real DIRECT database (see Testing).
@@ -113,7 +113,9 @@ Work is not done until every item that applies holds:
 - Work on a branch (`feat/...`, `fix/...`, `docs/...`); never commit to `main` directly.
 - **Conventional Commits.** The subject type maps to a Keep a Changelog heading: `feat:` → Added, `refactor:` → Changed, `deprecated:` → Deprecated, `removed:` → Removed, `fix:` → Fixed, `security:` → Security; `chore:`, `docs:`, `test:`, `ci:`, `build:` and `style:` are omitted from the changelog. `test:` is tests only, `ci:` is workflows, `build:` is packaging and scripts, and `style:` is formatting. Walkthrough and reference notebooks are `docs:`. Append `!` after the type/scope for breaking changes (`feat!:`).
 - Subject under 72 characters including the prefix, imperative mood, no trailing period.
-- User-facing changes get an entry under `## [Unreleased]` in `CHANGELOG.md`; `nox -s changelog_check` fails on an empty section and the release extracts its notes from it.
+- **PRs are squash merged, so the PR title becomes the commit subject on `main`** and, for a type that maps to a heading, the changelog entry. Write it for users of the library. `pr-title.yml` checks the format.
+- To say more than the title, or to list several changes, put the entries in the PR description between `BEGIN_COMMIT_OVERRIDE` and `END_COMMIT_OVERRIDE`, one Conventional Commit per paragraph. It works after the merge too, until the release PR is merged.
+- The types are listed in `release-please-config.json`, `pr-title.yml` and the copilot file below; a test compares them.
 - `.github/copilot-commit-message.instructions.md` repeats the commit rules because VS Code's commit-message generator reads only that file. Change both together.
 
 ## What not to do
@@ -126,11 +128,15 @@ Work is not done until every item that applies holds:
 
 ## Versioning and release
 
-Version comes from git tags via setuptools-scm (`git tag v0.3.0` → `0.3.0`; fallback `0.0.0`). The library stays on `0.y.z`: a minor release may change an API, and the changelog marks each such change **Breaking**.
+Version comes from git tags via setuptools-scm (`git tag v0.3.0` → `0.3.0`; fallback `0.0.0`). The library stays on `0.y.z`: a minor release may change an API, and the changelog lists each such change under **BREAKING CHANGES**.
 
-Flow: PR → CI → merge → `scripts/release.ps1` on `main` (picks the version, turns `[Unreleased]` into `[X.Y.Z] - date`, commits `chore: release vX.Y.Z` and tags; `-DryRun` previews) → push `main` and the tag in one atomic push (`-Push`, or `git push --atomic origin main vX.Y.Z`) → `release.yml` re-runs CI on the tagged commit, builds the wheel and the GitHub Release from the matching `CHANGELOG.md` section → `release.yml` calls `deploy.yml` as a reusable workflow (a release created with `GITHUB_TOKEN` does not fire `release: published`), which uploads the wheel to the Fabric Environment per GitHub Environment (dev/test/prod) and publishes it. `deploy.yml` also has `workflow_dispatch` with a tag input for redeploys.
+Flow: PR → CI → merge → `release-please.yml` opens or updates the release PR (version, `CHANGELOG.md`, `.release-please-manifest.json`) → a maintainer merges it → `release-please.yml` creates the tag `vX.Y.Z` and a draft GitHub Release → the tag starts `release.yml`, which re-runs CI on the tagged commit, builds the wheel, attaches it and publishes the draft. `feat` and breaking changes bump the minor part, every other listed type the patch part; a `Release-As: X.Y.Z` commit footer overrides.
 
-Local task runner: `uv run nox -l` lists lint, format, typecheck, tests, tests_spark, build, deploy_env, deploy_workspace, changelog_check. `scripts/deploy_workspace.py` is the manual path: it drives the Fabric CLI to set up a workspace and deploy the local build, and CI never runs it. Delivery scripts live in `scripts/` (Python, plus the Windows helpers `setup.ps1`, `build.ps1` and `release.ps1`), reference notebooks in `reference-notebooks/`. `README.md` documents the delivery setup (`.github/`, `scripts/`, `noxfile.py`, `reference-notebooks/`) in full.
+`release-please.yml` acts as a GitHub App (variable `FABRIC_UTILS_BOT_CLIENT_ID`, secret `FABRIC_UTILS_BOT_PRIVATE_KEY`). Don't switch it to `GITHUB_TOKEN`: CI on the release PR would wait for approval and the tag would not start `release.yml`.
+
+`deploy.yml` is an example for people who run their own copy of this repository; this project deploys nowhere and leaves `DEPLOY_ON_RELEASE` unset. When that variable is `true`, `release.yml` calls it as a reusable workflow to upload the wheel to the Fabric Environment per GitHub Environment (dev/test/prod) and publish it. It also has `workflow_dispatch` with a tag input for redeploys.
+
+Local task runner: `uv run nox -l` lists lint, format, typecheck, tests, tests_spark, build, deploy_env, deploy_workspace. `scripts/deploy_workspace.py` is the manual path: it drives the Fabric CLI to set up a workspace and deploy the local build, and CI never runs it. Delivery scripts live in `scripts/` (Python, plus the Windows helpers `setup.ps1` and `build.ps1`), reference notebooks in `reference-notebooks/`. `README.md` documents the delivery setup (`.github/`, `scripts/`, `noxfile.py`, `reference-notebooks/`) in full.
 
 ## Further reading
 

@@ -5,16 +5,8 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-<!-- Release workflow:
-  1. Add entries under [Unreleased] in your PR (CI warns if empty).
-  2. When ready to release, run scripts/release.ps1 on main. It renames [Unreleased] to
-     [X.Y.Z] - YYYY-MM-DD (deriving the notes from commits when it is empty), adds a fresh empty
-     [Unreleased] section above it, commits and tags vX.Y.Z.
-  3. Push: git push --atomic origin main vX.Y.Z
-  4. The release pipeline extracts this section for the GitHub Release body.
-     It will fail if no matching ## [X.Y.Z] section exists. -->
-
-## [Unreleased]
+<!-- release-please writes every section after 0.3.0, from the Conventional Commit subjects on main. Do not add
+     entries here by hand; see "Release process" in README.md. -->
 
 ## [0.3.0] - 2026-12-24
 

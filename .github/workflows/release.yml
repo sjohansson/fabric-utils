@@ -1,21 +1,25 @@
-# Release — triggered by pushing a version tag (vX.Y.Z) that points at a commit on main.
+# Release — build, verify and publish the release behind a version tag (vX.Y.Z) on main.
+#
+# release-please.yml creates the tag, and a draft GitHub Release, when the release PR is merged.
 #
 # Flow
-#   0. ci       call ci.yml (lint, pyright, non-Spark and Spark tests) for the tagged SHA; nothing
+#   0. ci       call ci.yml (lint, ty, non-Spark and Spark tests) for the tagged SHA; nothing
 #               below runs unless it succeeds
 #   1. build    resolve the version from the tag, extract the CHANGELOG section (fails if missing),
 #               build the wheel from a full-history checkout WITHOUT SETUPTOOLS_SCM_PRETEND_VERSION so the
 #               scm-derived version is independently asserted to equal the tag, build fabric_utils_tests.zip,
 #               install the wheel into a clean venv and assert fabric_utils.__version__ == tag version
-#   2. release  create the GitHub Release with the wheel, the tests ZIP and SHA256SUMS
-#   3. deploy   call deploy.yml (reusable) to roll the wheel out to the dev/test/prod Fabric
-#               Environments. Runs only when the repository variable DEPLOY_ON_RELEASE is 'true'. deploy.yml is *called* rather than triggered by `release: published`
-#               because releases created with GITHUB_TOKEN never fire that event (GitHub's
-#               anti-recursion rule) and this repository deliberately uses no PAT.
+#   2. release  attach the wheel, the tests ZIP and SHA256SUMS to the draft release and publish it. A release
+#               is therefore never public without a tested wheel; when a job fails the draft stays a draft.
+#   3. deploy   EXAMPLE for your own copy of this repository, off by default: call deploy.yml (reusable) to roll
+#               the wheel out to the dev/test/prod Fabric Environments. Runs only when the repository variable
+#               DEPLOY_ON_RELEASE is 'true'; configure the GitHub Environments, with required reviewers on prod,
+#               before you set it. deploy.yml is *called* so that it does not depend on a `release: published`
+#               event, which GITHUB_TOKEN never fires.
 #
-# Tagging: scripts/release.ps1 on main picks the next version, moves the [Unreleased] notes in CHANGELOG.md to
-# "## [X.Y.Z] - YYYY-MM-DD", commits and tags vX.Y.Z; then git push --atomic origin main vX.Y.Z (or -Push).
-# By hand: write that section, merge to main, git tag vX.Y.Z <merge-commit> && git push origin vX.Y.Z
+# By hand, without release-please: commit a "## [X.Y.Z] - YYYY-MM-DD" section in CHANGELOG.md and the same version in
+# .release-please-manifest.json to main, then git tag vX.Y.Z <commit> && git push origin vX.Y.Z. The release job
+# creates the GitHub Release when there is no draft.
 name: Release
 
 on:
@@ -124,7 +128,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Create GitHub Release
+    name: Publish GitHub Release
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -136,19 +140,22 @@ jobs:
           name: release-artifacts
           path: .
 
-      - name: Create release
-        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
-          body_path: release-notes.md
-          draft: false
-          prerelease: false
-          fail_on_unmatched_files: true
-          files: |
-            dist/${{ needs.build.outputs.wheel }}
-            dist/fabric_utils_tests.zip
-            dist/SHA256SUMS.txt
+      # github.token is enough here: nothing has to start from the published release. Safe to re-run.
+      - name: Attach the files and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          WHEEL: ${{ needs.build.outputs.wheel }}
+        run: |
+          FILES=("dist/$WHEEL" dist/fabric_utils_tests.zip dist/SHA256SUMS.txt)
+          if gh release view "$TAG" >/dev/null; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --draft=false
+          else
+            echo "No release for $TAG yet; creating it from CHANGELOG.md."
+            gh release create "$TAG" "${FILES[@]}" --verify-tag --title "$TAG" --notes-file release-notes.md
+          fi
 
   deploy:
     name: Deploy

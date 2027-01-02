@@ -39,7 +39,9 @@ every commit, install the hooks once with `uvx pre-commit install`.
 3. Add tests. Every fixed defect gets a regression test that is named after it. Use a mock for anything that is not
    about Spark semantics, and mark tests that need a session with `@pytest.mark.spark`.
    [specs/testing.md](specs/testing.md) has the patterns.
-4. Add an entry under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for a change that users can see.
+4. Give the pull request a [Conventional Commit](AGENTS.md#commits-and-changelog) title, for example
+   `fix(patterns): escape backticks in transform column references`. Pull requests are squash merged and
+   release-please writes [CHANGELOG.md](CHANGELOG.md) from the titles, so do not edit that file.
 5. Regenerate the tables when you changed `autorun.FEATURES`, `spark_settings.SETTINGS` or `MetadataConfig`:
 
    ```sh
@@ -47,8 +49,7 @@ every commit, install the hooks once with `uvx pre-commit install`.
    uv run python scripts/docs_tables.py --write specs/conventions.md
    ```
 
-6. Write the commit subject as a [Conventional Commit](AGENTS.md#commits-and-changelog): under 72 characters,
-   imperative mood, for example `fix(patterns): escape backticks in transform column references`.
+6. Write commit subjects in the same format: under 72 characters, imperative mood.
 
 ## What cannot be tested here
 

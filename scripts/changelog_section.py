@@ -1,4 +1,4 @@
-"""Extract and validate sections of ``CHANGELOG.md`` (Keep a Changelog format).
+"""Extract the notes of one version from ``CHANGELOG.md`` (Keep a Changelog format).
 
 Usage
 -----
@@ -7,11 +7,7 @@ Print the notes for a released version (exit 1 when the section is missing or em
     python scripts/changelog_section.py extract 1.2.0 > release-notes.md
     python scripts/changelog_section.py extract v1.2.0 --output release-notes.md
 
-Check the ``[Unreleased]`` section (exit 1 when the heading is missing, or when it is
-empty unless ``--allow-empty`` is given, in which case a warning is printed instead)::
-
-    python scripts/changelog_section.py check-unreleased
-    python scripts/changelog_section.py check-unreleased --allow-empty
+release-please writes the sections; ``release.yml`` uses this script to check that the tagged version has one.
 
 Only the standard library is used so the script runs on any CI runner.
 """
@@ -90,8 +86,8 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     body = extract_section(text, version)
     if body is None:
         print(
-            f"error: {args.changelog} has no '## [{version}]' section. Move the [Unreleased] notes "
-            f"into a '## [{version}] - YYYY-MM-DD' section before tagging v{version}.",
+            f"error: {args.changelog} has no '## [{version}]' section. Merge the release-please "
+            f'pull request instead of tagging by hand, or add the section before tagging v{version}.',
             file=sys.stderr,
         )
         return 1
@@ -103,29 +99,10 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         Path(args.output).write_text(output, encoding='utf-8')
     else:
         # Bytes, not text: a Windows console or pipe defaults to cp1252, which cannot encode every character
-        # a changelog may hold, and release.ps1 reads this output through a pipe.
+        # a changelog may hold.
         sys.stdout.flush()
         sys.stdout.buffer.write(output.encode('utf-8'))
         sys.stdout.buffer.flush()
-    return 0
-
-
-def _cmd_check_unreleased(args: argparse.Namespace) -> int:
-    text = _read(args.changelog)
-    sections = parse_sections(text)
-    if 'Unreleased' not in sections:
-        print(f"error: {args.changelog} is missing a '## [Unreleased]' section.", file=sys.stderr)
-        return 1
-    if is_empty_section(sections['Unreleased']):
-        if args.allow_empty:
-            print(f"warning: the '## [Unreleased]' section in {args.changelog} is empty.", file=sys.stderr)
-            return 0
-        print(
-            f"error: the '## [Unreleased]' section in {args.changelog} is empty; add notes for this change.",
-            file=sys.stderr,
-        )
-        return 1
-    print(f"ok: '## [Unreleased]' has content in {args.changelog}.")
     return 0
 
 
@@ -141,9 +118,6 @@ def _build_parser() -> argparse.ArgumentParser:
     p_extract.add_argument('--output', help='write the notes to this file instead of stdout')
     p_extract.set_defaults(func=_cmd_extract)
 
-    p_check = sub.add_parser('check-unreleased', help='verify the [Unreleased] section exists and has content')
-    p_check.add_argument('--allow-empty', action='store_true', help='warn instead of failing when it is empty')
-    p_check.set_defaults(func=_cmd_check_unreleased)
     return parser
 
 

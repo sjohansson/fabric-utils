@@ -128,9 +128,3 @@ def deploy_workspace(session: nox.Session) -> None:
     if not session.posargs:
         session.error('pass arguments after "--", e.g. -- --workspace fabric-utils-dev --capacity mycapacity')
     session.run(sys.executable, 'scripts/deploy_workspace.py', *session.posargs)
-
-
-@nox.session
-def changelog_check(session: nox.Session) -> None:
-    """Verify CHANGELOG.md has a non-empty [Unreleased] section (``-- --allow-empty`` to warn only)."""
-    session.run(sys.executable, 'scripts/changelog_section.py', 'check-unreleased', *session.posargs)
