@@ -373,17 +373,20 @@ tests/scripts/        tests for the delivery scripts
 scripts/              build.ps1 (local wheel), setup.ps1 (dev setup),
                       build_tests_zip.py, changelog_section.py, deploy_environment.py, deploy_workspace.py and
                       manual_deploy.ps1 (manual deploy with the Fabric CLI), docs_tables.py (README and spec tables),
+                      build_wiki.py (wiki pages),
                       spark-test.sh (WSL Spark runner)
 .github/actions/      upload-to-onelake (composite action used by deploy.yml)
 reference-notebooks/  setup, walkthroughs (core, metadata config, patterns, schema tools, lakehouse, notebook
                       contract, Key Vault, Direct interface, medallion, Python notebook)
                       and the in-Fabric test notebooks (test-setup, test-runner)
-docs/                 glossary, concepts, maintenance, troubleshooting, delivery, result, verification
+docs/                 home page of the wiki, glossary, concepts, maintenance, troubleshooting, delivery, result, verification
 specs/                architecture, conventions, testing notes and the roadmap
 .github/              CI, PR title, release-please, release and deploy (example) workflows
 ```
 
 ## Further reading
+
+The [wiki](https://github.com/sjohansson/fabric-utils/wiki) has the pages in `docs/` and `specs/` with a sidebar.
 
 - [docs/glossary.md](docs/glossary.md): terms used in the docs and the code
 - [docs/concepts.md](docs/concepts.md): medallion layers, metadata columns and where each helper applies

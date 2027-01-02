@@ -279,6 +279,27 @@ uvx pip download --only-binary=:all: --python-version 3.13 --platform manylinux2
 Upload only the wheels the publish log names as missing; uploading the whole folder replaces packages that the
 image provides.
 
+## Publishing the wiki
+
+The [wiki](https://github.com/sjohansson/fabric-utils/wiki) shows the pages in `docs/` and `specs/` as a site.
+`.github/workflows/wiki.yml` publishes them when a merged pull request changes a document. It runs
+`scripts/build_wiki.py`, which names the pages, rewrites the links between them, and writes the sidebar and the footer.
+An open pull request does not publish anything; CI builds the pages and fails on a broken link.
+
+The copy goes one way. Each run replaces everything in the wiki, and editing a page in the browser starts a run that
+reverts the edit. To change a page, change the document in the repository.
+
+- **Add a document.** Add the file to `SECTIONS` in `scripts/build_wiki.py`, which sets its title and its place in the
+  sidebar, and link it from the home page, [`docs/README.md`](README.md). The tests fail until both are done.
+- **Rename a page.** The title in `SECTIONS` is also the page's address, so links from outside to the old page break.
+- **Preview the pages.** `uv run python scripts/build_wiki.py --output dist/wiki` writes them to a folder.
+- **Publish by hand.** Actions, Wiki, *Run workflow*.
+
+The workflow needs no secrets, and it is skipped in a fork. In your own copy of the repository, turn on wikis in the
+settings and save a first page in the browser, because GitHub creates the wiki's repository only then.
+To stop other people from editing, select *Restrict editing to collaborators only* under Settings, General, Features,
+Wikis.
+
 ## Local helper scripts
 
 These are optional and CI does not use them. The `.ps1` scripts run on Windows (`manual_deploy.ps1`

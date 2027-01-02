@@ -43,6 +43,9 @@ uv lock
 uv run python scripts/docs_tables.py --write README.md
 uv run python scripts/docs_tables.py --write specs/conventions.md
 
+# Check the links and the navigation of the wiki pages built from docs/ and specs/ (--output DIR writes them)
+uv run python scripts/build_wiki.py --check
+
 # Build wheel
 uv build --wheel
 
@@ -65,6 +68,7 @@ Work is not done until every item that applies holds:
 - A user-facing change has a PR title that reads as its changelog entry (see Commits and changelog). Never edit `CHANGELOG.md` or `.release-please-manifest.json` by hand; release-please writes both.
 - A change to `autorun.FEATURES`, `spark_settings.SETTINGS` or `MetadataConfig` comes with regenerated doc tables.
 - A changed user-facing error message is also changed in `docs/troubleshooting.md`, which quotes the messages verbatim.
+- A new, renamed or removed file in `docs/` or `specs/` is also changed in `SECTIONS` in `scripts/build_wiki.py` and in `docs/README.md`, the wiki home page (`tests/scripts/test_build_wiki.py` checks both and every link).
 - A change to `direct_interface/` has been run against a real DIRECT database (see Testing).
 - A change that depends on Fabric behaviour has a row in `docs/verification.md`. Never report something as verified in Fabric unless it was run there; say what is still unverified instead.
 
@@ -135,6 +139,8 @@ Flow: PR → CI → merge → `release-please.yml` opens or updates the release 
 `release-please.yml` acts as a GitHub App (variable `FABRIC_UTILS_BOT_CLIENT_ID`, secret `FABRIC_UTILS_BOT_PRIVATE_KEY`). Don't switch it to `GITHUB_TOKEN`: CI on the release PR would wait for approval and the tag would not start `release.yml`.
 
 `deploy.yml` is an example for people who run their own copy of this repository; this project deploys nowhere and leaves `DEPLOY_ON_RELEASE` unset. When that variable is `true`, `release.yml` calls it as a reusable workflow to upload the wheel to the Fabric Environment per GitHub Environment (dev/test/prod) and publish it. It also has `workflow_dispatch` with a tag input for redeploys.
+
+`wiki.yml` replaces the GitHub wiki with the output of `scripts/build_wiki.py` when `docs/` or `specs/` change on `main`. The wiki is a one-way copy; never edit it directly.
 
 Local task runner: `uv run nox -l` lists lint, format, typecheck, tests, tests_spark, build, deploy_env, deploy_workspace. `scripts/deploy_workspace.py` is the manual path: it drives the Fabric CLI to set up a workspace and deploy the local build, and CI never runs it. Delivery scripts live in `scripts/` (Python, plus the Windows helpers `setup.ps1` and `build.ps1`), reference notebooks in `reference-notebooks/`. `README.md` documents the delivery setup (`.github/`, `scripts/`, `noxfile.py`, `reference-notebooks/`) in full.
 
