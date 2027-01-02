@@ -49,7 +49,9 @@ every commit, install the hooks once with `uvx pre-commit install`.
    uv run python scripts/docs_tables.py --write specs/conventions.md
    ```
 
-6. Write commit subjects in the same format: under 72 characters, imperative mood.
+6. Change documentation in `docs/` and `specs/`, never in the wiki, which is generated from them. A new document also
+   goes in `SECTIONS` in `scripts/build_wiki.py` and on the home page `docs/README.md`.
+7. Write commit subjects in the same format: under 72 characters, imperative mood.
 
 ## What cannot be tested here
 

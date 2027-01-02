@@ -1,0 +1,70 @@
+# Wiki — publish docs/ and specs/ to the GitHub wiki.
+#
+# Runs when a change to the documents, the builder or this file reaches main (normally a merged pull request).
+# Pull requests do not publish: the build is checked there by tests/scripts/test_build_wiki.py in ci.yml, which fails
+# on a broken link or a document that has no place in the sidebar.
+#
+# One-way: the wiki's content is replaced by the output of scripts/build_wiki.py. The gollum event (someone edited
+# the wiki in the browser) also starts a run, so a manual edit is reverted. The push below uses GITHUB_TOKEN, which
+# does not trigger workflows, so a publish cannot start another one.
+#
+# The wiki must have been initialised once (its first page saved in the browser) before it can be cloned.
+name: Wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/*.md
+      - specs/*.md
+      - scripts/build_wiki.py
+      - .github/workflows/wiki.yml
+  gollum:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish wiki
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && !github.event.repository.fork
+    permissions:
+      contents: write # push to the wiki repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main # a queued or re-run job publishes the current documents, not older ones
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Build the pages
+        run: uv run --no-project python scripts/build_wiki.py --output "$RUNNER_TEMP/pages"
+
+      # git clone rather than actions/checkout: the wiki repository uses SHA-256 objects, which clone detects.
+      - name: Replace the wiki content
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          source_sha=$(git rev-parse --short HEAD)
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.wiki.git" "$RUNNER_TEMP/wiki"
+          cd "$RUNNER_TEMP/wiki"
+          git rm -r --quiet --ignore-unmatch .
+          cp "$RUNNER_TEMP"/pages/*.md .
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The wiki is already up to date." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --quiet -m "docs: publish from ${source_sha}"
+          git push
+          echo "Published ${source_sha} to ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/wiki" | tee -a "$GITHUB_STEP_SUMMARY"
