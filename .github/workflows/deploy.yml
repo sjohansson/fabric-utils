@@ -1,12 +1,15 @@
 # Deploy — roll a released wheel out to the Fabric Environments dev → test → prod.
 #
+# EXAMPLE for your own copy of this repository. The fabric-utils project itself deploys nowhere: it has no GitHub
+# Environments and leaves DEPLOY_ON_RELEASE unset. Configure the environments below before you use it.
+#
 # Called by release.yml after a GitHub Release exists, or started manually
 # (workflow_dispatch) with the tag of an existing release.
 #
 # One matrix job per GitHub Environment, run strictly in order (max-parallel: 1) so a
 # failure in dev stops test and prod. Protection rules on the GitHub Environments
-# (Settings → Environments → <name> → Required reviewers) gate test/prod; prod MUST
-# have required reviewers configured.
+# (Settings → Environments → <name> → Required reviewers) gate test/prod. Create prod with
+# required reviewers BEFORE the first run: GitHub creates a missing environment without any protection.
 #
 # Per-environment configuration (Settings → Environments → <name>):
 #   Variables

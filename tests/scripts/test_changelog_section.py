@@ -76,37 +76,34 @@ def test_cli_extract_fails_when_missing_or_empty(tmp_path, capsys):
     assert 'is empty' in capsys.readouterr().err
 
 
-def test_cli_check_unreleased(tmp_path, capsys):
-    changelog = tmp_path / 'CHANGELOG.md'
-    changelog.write_text(SAMPLE, encoding='utf-8')
-    assert cs.main(['--changelog', str(changelog), 'check-unreleased']) == 0
-
-    changelog.write_text('# Changelog\n\n## [Unreleased]\n\n## [1.0.0]\n\n- x\n', encoding='utf-8')
-    assert cs.main(['--changelog', str(changelog), 'check-unreleased']) == 1
-    assert 'is empty' in capsys.readouterr().err
-    assert cs.main(['--changelog', str(changelog), 'check-unreleased', '--allow-empty']) == 0
-    assert 'warning' in capsys.readouterr().err
-
-    changelog.write_text('# Changelog\n\n## [1.0.0]\n\n- x\n', encoding='utf-8')
-    assert cs.main(['--changelog', str(changelog), 'check-unreleased']) == 1
-    assert 'missing' in capsys.readouterr().err
-
-
 def test_cli_missing_file(tmp_path):
     with pytest.raises(SystemExit):
-        cs.main(['--changelog', str(tmp_path / 'nope.md'), 'check-unreleased'])
+        cs.main(['--changelog', str(tmp_path / 'nope.md'), 'extract', '1.0.0'])
 
 
-def test_repo_changelog_has_unreleased_section():
-    """The real CHANGELOG.md must always carry an [Unreleased] heading."""
+def test_extract_section_reads_release_please_headings():
+    """release-please writes a linked version and a date in parentheses, unlike the sections up to 0.3.0."""
+    text = (
+        '# Changelog\n\n## [0.4.0](https://github.com/o/r/compare/v0.3.0...v0.4.0) (2027-01-02)\n\n\n'
+        '### Added\n\n* a helper\n\n## [0.3.0] - 2026-12-24\n\n- x\n'
+    )
+    assert cs.extract_section(text, 'v0.4.0') == '### Added\n\n* a helper'
+    assert cs.extract_section(text, '0.3.0') == '- x'
+
+
+def test_repo_changelog_starts_with_the_released_version():
+    """release-please inserts above the first version heading, so an [Unreleased] section would end up below it."""
+    import json
     from pathlib import Path
 
-    text = (Path(__file__).resolve().parents[2] / 'CHANGELOG.md').read_text(encoding='utf-8')
-    assert 'Unreleased' in cs.parse_sections(text)
+    root = Path(__file__).resolve().parents[2]
+    released = json.loads((root / '.release-please-manifest.json').read_text(encoding='utf-8'))['.']
+    sections = cs.parse_sections((root / 'CHANGELOG.md').read_text(encoding='utf-8'))
+    assert next(iter(sections)) == released
 
 
 def test_cli_extract_to_stdout_is_utf8_whatever_the_console_encoding(tmp_path):
-    """Regression: on Windows (cp1252 stdout) a note with 'Ł' raised UnicodeEncodeError and stopped release.ps1."""
+    """Regression: on Windows (cp1252 stdout) a note with 'Ł' raised UnicodeEncodeError."""
     import os
     import subprocess
     import sys

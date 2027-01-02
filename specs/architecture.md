@@ -9,10 +9,10 @@ Target platform: **Fabric Runtime 2.0** (Apache Spark 4.1.1, Delta Lake 4.2, Pyt
 ## Deployment model
 
 ```text
-git tag vX.Y.Z ──► release.yml ──► wheel (GitHub Release)
+release PR merged ──► tag vX.Y.Z ──► release.yml ──► wheel (GitHub Release)
                                       │
                                       ▼
-                            deploy.yml (dev → test → prod)
+                            deploy.yml (dev → test → prod; example, off by default)
                                       │
                                       ▼
                             Fabric Environment item

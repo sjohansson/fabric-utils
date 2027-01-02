@@ -1,0 +1,52 @@
+# Release Please — keep a release pull request open, and tag the release when it is merged.
+#
+# Every push to main runs release-please (release-please-config.json, .release-please-manifest.json):
+#   - Releasable commits since the last release: open or update the release PR, which holds the next version and the
+#     CHANGELOG.md section built from the Conventional Commit subjects.
+#   - The release PR was merged: create the tag vX.Y.Z and a DRAFT GitHub Release. The tag starts release.yml, which
+#     tests and builds the wheel, attaches it and publishes the draft.
+#
+# It acts as a GitHub App, not as GITHUB_TOKEN. With GITHUB_TOKEN, CI on the release PR would wait for a manual
+# approval and the tag would not start release.yml (GitHub's anti-recursion rule).
+#
+# Setup (docs/delivery.md, "The GitHub App"): an app installed on this repository with read and write access to
+# Contents and Pull requests, and
+#   Variable  FABRIC_UTILS_BOT_CLIENT_ID    client ID of the app
+#   Secret    FABRIC_UTILS_BOT_PRIVATE_KEY  private key of the app (PEM)
+# While the variable is unset, as in a fork, the job is skipped.
+name: Release Please
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Every write uses the app token below.
+permissions: {}
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Release PR or tag
+    runs-on: ubuntu-latest
+    if: vars.FABRIC_UTILS_BOT_CLIENT_ID != '' && github.ref == 'refs/heads/main'
+    steps:
+      # A token for this repository only, limited to these two permissions and revoked when the job ends.
+      - name: Create the app token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.FABRIC_UTILS_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.FABRIC_UTILS_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open or update the release PR, or tag the merged one
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

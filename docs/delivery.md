@@ -1,10 +1,10 @@
-# Delivery: from a git tag to a working Fabric Environment
+# Delivery: from a pull request to a working Fabric Environment
 
-This page follows one release from `git tag` to a notebook that can `import fabric_utils`. It also describes the
-local helper scripts (`setup.ps1`, `build.ps1`, `release.ps1`, `deploy_workspace.py`) and the GitHub workflows.
+This page follows one release from a merged pull request to a notebook that can `import fabric_utils`. It also describes the
+local helper scripts (`setup.ps1`, `build.ps1`, `deploy_workspace.py`) and the GitHub workflows.
 
 The authoritative sources are `scripts/*.ps1` (see `Get-Help .\scripts\<name>.ps1 -Full`),
-`.github/workflows/release.yml`, `.github/workflows/deploy.yml`, `scripts/deploy_environment.py` and
+`.github/workflows/release-please.yml`, `.github/workflows/release.yml`, `.github/workflows/deploy.yml`, `scripts/deploy_environment.py` and
 `scripts/deploy_workspace.py --help`.
 
 ## Terms
@@ -32,123 +32,68 @@ The authoritative sources are `scripts/*.ps1` (see `Get-Help .\scripts\<name>.ps
 ## The whole path
 
 ```text
-release.ps1 (local)  ->  git push tag vX.Y.Z  ->  release.yml  ->  deploy.yml (per GitHub Environment)
- CHANGELOG + tag         starts the workflow       CI, build,        upload wheel, publish, verify,
-                                                   GitHub Release    optional test notebook
+PR merged to main  ->  release-please.yml  ->  release PR merged  ->  release.yml  ->  deploy.yml (example, optional)
+ Conventional           opens or updates        tag vX.Y.Z and        CI, build,       upload wheel, publish, verify,
+ Commit title           the release PR          a draft release       publish release  optional test notebook
 ```
 
-### `scripts/release.ps1`
+### `release-please.yml`
 
-Run on an up-to-date `main` with PowerShell 7. It:
+Runs on every push to `main`. It uses [release-please](https://github.com/googleapis/release-please) with
+`release-please-config.json` and `.release-please-manifest.json`, which holds the last released version.
 
-1. Checks preflight conditions (branch `main`, no uncommitted tracked changes, up to date with `origin/main`).
-2. Finds the highest `vX.Y.Z` tag reachable from `HEAD`. None means this is the first release, `v0.1.0`.
-3. Takes release notes from the `[Unreleased]` section of `CHANGELOG.md`, or derives them from commit subjects since
-   the last tag when that section is empty.
-4. Picks the version. The library stays on `0.y.z`: minor when the notes have Added, Deprecated or Removed entries
-   or a breaking change, patch otherwise. `-Bump minor|patch` overrides.
-5. Rewrites the changelog (`## [X.Y.Z] - YYYY-MM-DD` above a fresh empty `[Unreleased]`) and checks the result with
-   `scripts/changelog_section.py`, the same tool `release.yml` uses.
-6. Commits `chore: release vX.Y.Z` and creates an annotated tag `vX.Y.Z`.
-7. With `-Push`, pushes `main` and the tag atomically. Without it, prints the `git push --atomic origin main vX.Y.Z`
-   command and the undo command.
+- **Changes are waiting.** It opens or updates one pull request, `chore(main): release X.Y.Z`, that changes
+  `CHANGELOG.md` and the manifest. Merge it when you want to release; until then it collects every later change.
+- **The release pull request was merged.** It creates the tag `vX.Y.Z` and a draft GitHub Release whose body is the
+  new changelog section. The tag starts `release.yml`.
 
-Parameters: `-Bump auto|minor|patch`, `-NotesFrom auto|changelog|commits`, `-DryRun`, `-Push`, `-NoFetch`.
+The commit type decides the changelog heading and the version. The library stays on `0.y.z`:
 
-**`-DryRun`** prints the version and the release notes and changes nothing. Branch and clean-tree problems become
-warnings instead of errors. It ends with a line saying it would commit `CHANGELOG.md` as `chore: release vX.Y.Z` and
-create the tag, and that nothing was changed. It still fetches from `origin` unless you add `-NoFetch`. The sample
-below is the first release, when no `vX.Y.Z` tag exists yet; dates and notes will differ.
+| Commit type | Heading | Version |
+| --- | --- | --- |
+| `feat` | Added | minor |
+| `refactor` | Changed | patch |
+| `deprecated` | Deprecated | patch |
+| `removed` | Removed | patch; use `removed!`, because removing an API is a breaking change |
+| `fix` | Fixed | patch |
+| `security` | Security | patch |
+| `chore`, `docs`, `test`, `ci`, `build`, `style` | omitted | no release on their own |
+| any type with `!`, or a `BREAKING CHANGE:` footer | also under BREAKING CHANGES | minor |
+
+To force a version, put `Release-As: X.Y.Z` in the body of a commit on `main`.
+
+#### Example
+
+The last release is `v0.3.0` and two pull requests were merged, titled
+`feat(utils): provide get_secret through inject` and `fix: refuse a vacuum below the table retention`. The release
+pull request proposes `0.4.0`, because there is a `feat`, and adds (links shortened):
+
+```markdown
+## [0.4.0](https://github.com/<owner>/<repo>/compare/v0.3.0...v0.4.0) (2027-01-15)
+
+### Added
+
+* **utils:** provide get_secret through inject ([#20](...)) ([1a2b3c4](...))
+
+### Fixed
+
+* refuse a vacuum below the table retention ([#21](...)) ([5d6e7f8](...))
+```
+
+#### Better release notes than the title
+
+Edit the description of the merged pull request and add a block. release-please uses it instead of the commit
+message the next time it runs (push to `main`, or start the workflow by hand). It needs a squash merge.
 
 ```text
-fabric-utils release (dry run)
+BEGIN_COMMIT_OVERRIDE
+feat(utils): provide `get_secret` and `SecretStr` through `inject(include={'keyvault'})`
 
-== Preflight
-  [ ok ] on main
-  [ ok ] no uncommitted changes to tracked files
-  [info] not fetching origin (-NoFetch)
-
-== Last release
-  [info] no vX.Y.Z tag reachable from HEAD; this is the first release (v0.1.0)
-
-== Release notes
-  [ ok ] using the [Unreleased] section of CHANGELOG.md
-
-== Version
-  [ ok ] v0.1.0 (first release)
-
-== CHANGELOG
-  [ ok ] changelog_section.py extract 0.1.0 succeeds, as release.yml requires
-
-  ## [0.1.0] - 2026-12-17   (from CHANGELOG.md [Unreleased])
-
-  ### Added
-  - ...
-
-== Dry run
-  [info] would commit CHANGELOG.md as 'chore: release v0.1.0' and create the annotated tag v0.1.0
-  [info] nothing was changed
+fix(utils): raise a clear error when the vault name is missing
+END_COMMIT_OVERRIDE
 ```
 
-### Release worked example: changelog and release body
-
-Commit types map to changelog headings (the same table is in AGENTS.md):
-
-| Commit type | Heading |
-| --- | --- |
-| `feat` | Added |
-| `refactor` | Changed |
-| `deprecated` | Deprecated |
-| `removed` | Removed |
-| `fix` | Fixed |
-| `security` | Security |
-| `chore`, `docs`, `test`, `ci`, `build`, `style` | omitted |
-
-A `!` after the type (`feat!:`) or a `BREAKING CHANGE:` footer marks an entry as breaking. Subjects that are not
-Conventional Commits are skipped and listed as skipped.
-
-Suppose the last release is `v0.1.0` and `CHANGELOG.md` contains (sample):
-
-```markdown
-## [Unreleased]
-
-### Added
-
-- `inject(include={'keyvault'})` now provides `get_secret` and `SecretStr`.
-
-### Fixed
-
-- `vacuum_table` refuses a retention below the table's own setting.
-```
-
-`release.ps1` turns it into:
-
-```markdown
-## [Unreleased]
-
-## [0.2.0] - 2027-01-15
-
-### Added
-
-- `inject(include={'keyvault'})` now provides `get_secret` and `SecretStr`.
-
-### Fixed
-
-- `vacuum_table` refuses a retention below the table's own setting.
-```
-
-There is an Added entry, so the bump is minor. The GitHub Release is named `v0.2.0` and its body is exactly the
-`## [0.2.0]` section body, extracted by `scripts/changelog_section.py`:
-
-```markdown
-### Added
-
-- `inject(include={'keyvault'})` now provides `get_secret` and `SecretStr`.
-
-### Fixed
-
-- `vacuum_table` refuses a retention below the table's own setting.
-```
+Don't edit `CHANGELOG.md` in the release pull request: the next push to `main` regenerates it.
 
 ### `release.yml`
 
@@ -159,13 +104,16 @@ Triggered by a pushed tag matching `v[0-9]+.[0-9]+.[0-9]+`. Jobs, in order:
 2. **build**: checks the tag is reachable from `origin/main`; extracts the changelog section (fails if missing);
    builds the wheel with the version derived from the tag; builds `fabric_utils_tests.zip`; installs the wheel in a
    clean venv and asserts `fabric_utils.__version__` equals the tag; writes `SHA256SUMS.txt`.
-3. **release**: creates the GitHub Release with the wheel, the tests ZIP, the checksums and the notes.
-4. **deploy**: calls `deploy.yml`, only when the repository variable `DEPLOY_ON_RELEASE` is `true`.
+3. **release**: attaches the wheel, the tests ZIP and the checksums to the draft GitHub Release and publishes it. When
+   the tag was pushed by hand and there is no draft, it creates the release from the changelog section.
+4. **deploy**: an example, off by default. Calls `deploy.yml`, only when the repository variable `DEPLOY_ON_RELEASE` is `true`.
 
 `deploy.yml` is called as a reusable workflow because a release created with `GITHUB_TOKEN` does not fire
 `release: published`.
 
 ### `deploy.yml`
+
+An example for your own copy of this repository. The fabric-utils project deploys nowhere.
 
 Reusable (`workflow_call`) and manual (`workflow_dispatch`). Inputs: `tag` (required, `vX.Y.Z`) and `environments`
 (default `dev,test,prod`, deployed in order, one at a time, stopping at the first failure). To redeploy an existing
@@ -184,10 +132,53 @@ For each GitHub Environment it:
    job fails if the notebook fails or reports another installed version.
 6. Writes a summary to the job page.
 
+## Set up releases in your own copy
+
+Without these steps `release-please.yml` is skipped and everything else still works.
+
+### The GitHub App
+
+release-please must not use the built-in `GITHUB_TOKEN`. GitHub holds CI for manual approval on a pull request that
+`GITHUB_TOKEN` opened, and a tag that it creates starts no workflow, so `release.yml` would never run. A GitHub App
+has neither limit, and unlike a personal access token it is not tied to a person and its tokens last an hour.
+
+1. Create the app under *Settings, Developer settings, GitHub Apps, New GitHub App* (of your account or your
+   organization). Any homepage URL will do. Turn the webhook off. Under *Repository permissions* set **Contents** and
+   **Pull requests** to *Read and write*, and nothing else.
+2. Generate a private key on the app's page, and install the app on your repository only (*Install App*).
+3. In the repository, under *Settings, Secrets and variables, Actions*, add:
+
+   | Kind | Name | Value |
+   | --- | --- | --- |
+   | Variable | `FABRIC_UTILS_BOT_CLIENT_ID` | The app's client ID (`Iv...`) |
+   | Secret | `FABRIC_UTILS_BOT_PRIVATE_KEY` | The whole `.pem` file, including the BEGIN and END lines |
+
+4. Delete the downloaded `.pem` file.
+
+### Repository settings
+
+Under *Settings, General, Pull Requests*, allow only **squash merging** and set the default commit message to **Pull
+request title**. With the other default, GitHub uses the commit subject for a pull request with one commit, which the
+title check does not see. With the GitHub CLI:
+
+```sh
+gh api -X PATCH repos/<owner>/<repo> -F allow_squash_merge=true -F allow_merge_commit=false \
+  -F allow_rebase_merge=false -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=BLANK
+```
+
+To stop a merge before CI passes, add a ruleset for `main` that requires the checks `Lint & format`, `Type check`,
+both `Tests` jobs and `Conventional Commit title`.
+
+### Your version history
+
+A copy without the tags of this repository starts from its own version: set it in `.release-please-manifest.json`
+(the last version you released) and make sure the matching tag `vX.Y.Z` exists.
+
 ## GitHub Environment configuration
 
 Create `dev`, `test` and `prod` under *Settings, Environments*. Add required reviewers to `prod` (and `test` if you
-want a gate). Set per environment:
+want a gate) **before** you set `DEPLOY_ON_RELEASE` or start Deploy: GitHub creates a missing environment without any
+protection. Set per environment:
 
 | Kind | Name | Meaning |
 | --- | --- | --- |
@@ -257,9 +248,13 @@ Environment id and tests ZIP path.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `release.yml` does not start | Tag does not match `vX.Y.Z`, or only the commit was pushed | Push the tag: `git push --atomic origin main vX.Y.Z`. |
+| No release pull request appears | Only omitted commit types since the last release, a subject that is not a Conventional Commit, or `FABRIC_UTILS_BOT_CLIENT_ID` is unset (the job is skipped) | Read the Release Please run log. Fix a bad subject with a `BEGIN_COMMIT_OVERRIDE` block. |
+| "Create the app token" fails | The app is not installed on the repository, lacks a permission, or the private key is incomplete | Check the installation and its two permissions; store the whole `.pem` file again. |
+| CI on the release pull request waits for approval | The pull request was opened with `GITHUB_TOKEN` | Use the app token in `release-please.yml`. |
+| `release.yml` does not start | The tag does not match `vX.Y.Z`, or it was created with `GITHUB_TOKEN` | Check the tag; use the app token. |
+| The release stays a draft | A job in `release.yml` failed | Fix the cause and re-run the failed jobs. |
 | "Tag ... is not reachable from origin/main" | Tag points at a commit not on `main` | Tag the merge commit on `main`. |
-| Release fails at "Extract CHANGELOG section" | No `## [X.Y.Z]` section or it is empty | Use `release.ps1`, or write the section and retag. |
+| Release fails at "Extract CHANGELOG section" | No `## [X.Y.Z]` section or it is empty | Merge the release pull request instead of tagging by hand, or write the section and retag. |
 | Release is created but nothing deploys | `DEPLOY_ON_RELEASE` is not `true` | Set the repository variable, or run Deploy by hand with the tag. |
 | Azure login fails with an audience or subject error | Federated credential subject does not match `repo:<owner>/<repo>:environment:<name>`, or missing for this environment | Create the credential for that exact environment name. |
 | Fabric API returns 401 or 403 | Service principal lacks the Contributor role on the workspace | Add the role on that workspace. |

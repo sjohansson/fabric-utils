@@ -93,6 +93,33 @@ def test_release_deploy_switch_and_permissions_are_scoped():
     assert re.search(r'^    permissions:\n      contents: write$', release_job, re.MULTILINE)
 
 
+def test_release_please_tags_a_draft_with_the_app_token():
+    workflow = _read('.github/workflows/release-please.yml')
+    config = json.loads(_read('release-please-config.json'))
+    # GITHUB_TOKEN would leave CI on the release PR waiting for approval and the tag would not start release.yml.
+    assert 'token: ${{ steps.app-token.outputs.token }}' in workflow
+    assert 'github.token' not in workflow
+    assert 'secrets.GITHUB_TOKEN' not in workflow
+    assert re.search(r'^permissions: \{\}$', workflow, re.MULTILINE)
+    # release.yml matches vX.Y.Z tags. A draft has no tag unless it is forced, and release.yml publishes the draft.
+    assert config['include-component-in-tag'] is False
+    assert config['draft'] is True
+    assert config['force-tag-creation'] is True
+    assert config['bump-minor-pre-major'] is True
+    assert 'gh release edit "$TAG" --draft=false' in _read('.github/workflows/release.yml')
+
+
+def test_commit_types_match_between_release_please_and_the_pr_title_check():
+    sections = json.loads(_read('release-please-config.json'))['changelog-sections']
+    title_types = re.search(r'^\s+TYPES: (\S+)$', _read('.github/workflows/pr-title.yml'), re.MULTILINE)
+    assert title_types
+    assert title_types.group(1).split('|') == [item['type'] for item in sections]
+    documented = re.findall(r'^- `(\w+):`', _read('.github/copilot-commit-message.instructions.md'), re.MULTILINE)
+    assert set(documented) == {item['type'] for item in sections}
+    # Titles are attacker-controlled: they reach the script through the environment, never by interpolation.
+    assert _read('.github/workflows/pr-title.yml').count('github.event.pull_request.title') == 1
+
+
 def test_ci_uses_the_locked_ruff_and_coverage_gate():
     ci = _read('.github/workflows/ci.yml')
     groups = tomllib.loads(_read('pyproject.toml'))['dependency-groups']

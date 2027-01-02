@@ -22,6 +22,9 @@ Walkthrough and reference notebooks use `docs:`.
 
 Append `!` after the type/scope for breaking changes, e.g. `feat!:` or `fix!:`.
 
+Pull requests are squash merged: the PR title uses the same format, and release-please turns it into the changelog
+entry.
+
 Keep the subject line under 72 characters including prefix, imperative mood, no trailing period.
 
 Based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)

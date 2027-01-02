@@ -24,8 +24,8 @@ in every notebook.
 
 This is release line `0.y.z`, the first public one.
 
-- **Stability.** Until 1.0.0 a minor release may change an API. [CHANGELOG.md](CHANGELOG.md) marks every such
-  change **Breaking**. Pin the wheel version in your Environment.
+- **Stability.** Until 1.0.0 a minor release may change an API. [CHANGELOG.md](CHANGELOG.md) lists every such
+  change under **Breaking changes**. Pin the wheel version in your Environment.
 - **Verification.** The library is tested on open-source Spark 4.1.1 and Delta Lake 4.2.0 on every pull request.
   The same suite and the Fabric smoke tests passed in a Fabric workspace on Runtime 2.0 on 2026-12-19. Some Fabric
   behaviour is still unchecked. [docs/verification.md](docs/verification.md) lists what is tested, what is not, and
@@ -251,7 +251,8 @@ The script installs anything missing (uv via winget, Python 3.13 via uv, a priva
 
 ### Through the deploy workflow
 
-`.github/workflows/deploy.yml` does the same through the Fabric REST API for the GitHub Environments
+`.github/workflows/deploy.yml` is an example to use in your own copy of this repository; the fabric-utils project itself
+deploys nowhere. It does the same through the Fabric REST API for the GitHub Environments
 `dev`, `test` and `prod` (in that order) after every release when the repository variable `DEPLOY_ON_RELEASE` is
 `true`; see [Release process](#release-process).
 You can also start it manually (Actions, Deploy, *Run workflow*) with the tag of an existing release.
@@ -312,7 +313,6 @@ CI sets `FABRIC_UTILS_REQUIRE_SPARK=1` so a missing JVM fails instead of skippin
 | `nox -s build` | Builds the wheel and `fabric_utils_tests.zip` into `dist/` | To test an install or upload by hand (`-- --version X.Y.Z` forces a version) |
 | `nox -s deploy_env -- deploy ...` | Deploys a wheel to a Fabric Environment (see `scripts/deploy_environment.py --help`) | When you deploy from your machine instead of the workflow |
 | `nox -s deploy_workspace -- --workspace NAME` | Creates the workspace, lakehouse and Environment when missing, then uploads the wheel and tests ZIP from `dist/` and imports the reference notebooks, through the Fabric CLI | To try a local build in Fabric; start it with `uv run --group deploy nox ...` (the group holds the Fabric CLI) after `fab auth login` (see [docs/delivery.md](docs/delivery.md)) |
-| `nox -s changelog_check` | Fails when `CHANGELOG.md` has no entries under `[Unreleased]` | Before opening a PR with a user-facing change; CI and the release rely on it |
 
 Plain `nox` runs `lint`, `typecheck` and `tests`. After changing `autorun.FEATURES`, `spark_settings.SETTINGS` or
 `MetadataConfig`, run `uv run python scripts/docs_tables.py --write README.md` (and `--write specs/conventions.md`); the
@@ -321,33 +321,34 @@ tests fail while the generated tables are stale. The Windows setup helper `scrip
 
 ## Release process
 
-1. On an up-to-date `main`, run `.\scripts\release.ps1` (PowerShell 7; `-DryRun` previews). It picks the next
-   version from the last `vX.Y.Z` tag, moves the `[Unreleased]` notes in [`CHANGELOG.md`](CHANGELOG.md) to
-   `## [X.Y.Z] - YYYY-MM-DD` under a fresh empty `[Unreleased]`, commits `chore: release vX.Y.Z` and creates the
-   annotated tag. The library stays on `0.y.z`: the first release is `v0.1.0`, later ones bump the minor part when
-   the notes have Added, Deprecated or Removed entries or a breaking change, the patch part otherwise (`-Bump`
-   overrides). When `[Unreleased]` is empty, the notes are derived from the commit subjects since the last tag
-   using the Conventional Commits mapping in [Commits and changelog](AGENTS.md#commits-and-changelog).
-   `-NotesFrom changelog` insists on the `[Unreleased]` entries (and fails when empty); `-NotesFrom commits`
-   derives the notes from commits even when `[Unreleased]` has entries.
-2. Push both: `git push --atomic origin main vX.Y.Z` (or pass `-Push`). The tag is also the GitHub Release name.
-3. `release.yml` builds the wheel (version taken from the tag), installs it in a clean venv and asserts
-   `fabric_utils.__version__` equals the tag, extracts the changelog section (the release fails if it is
-   missing), builds `fabric_utils_tests.zip`, and publishes a GitHub Release with the wheel, the tests ZIP and
-   checksums.
-4. When the repository variable `DEPLOY_ON_RELEASE` is `true`, `deploy.yml` deploys to `dev`, `test` and `prod` in
-   order. For each environment it downloads the release assets, signs in to Azure (OIDC), uploads the tests ZIP to
-   OneLake, uploads the wheel, deletes stale staged wheels, publishes the Environment and waits for the operation,
-   verifies the published wheel, and optionally runs the test notebook.
+Releases are made by [release-please](https://github.com/googleapis/release-please) from the
+[Conventional Commit](AGENTS.md#commits-and-changelog) titles of the merged pull requests.
+
+1. Merge pull requests to `main` with **Squash and merge**. `release-please.yml` keeps a pull request
+   `chore(main): release X.Y.Z` open with the next version and its [`CHANGELOG.md`](CHANGELOG.md) section. The
+   library stays on `0.y.z`: a `feat` or a breaking change bumps the minor part, anything else in the changelog the
+   patch part. Nothing opens while only `chore`, `docs`, `test`, `ci`, `build` or `style` changes are waiting.
+2. Merge that pull request when you want to release. `release-please.yml` creates the tag `vX.Y.Z` and a draft GitHub
+   Release with the notes.
+3. The tag starts `release.yml`. It runs `ci.yml` on the tagged commit, builds the wheel (version taken from the
+   tag), installs it in a clean venv and asserts `fabric_utils.__version__` equals the tag, builds
+   `fabric_utils_tests.zip`, attaches both with checksums to the draft and publishes it. When a step fails, the
+   release stays a draft.
+4. In your own copy, when the repository variable `DEPLOY_ON_RELEASE` is `true`, `deploy.yml` deploys to `dev`, `test`
+   and `prod` in order. For each environment it downloads the release assets, signs in to Azure (OIDC), uploads the
+   tests ZIP to OneLake, uploads the wheel, deletes stale staged wheels, publishes the Environment and waits for the
+   operation, verifies the published wheel, and optionally runs the test notebook. A failing test run fails the deploy.
+
+To use this in your own copy you need a GitHub App and two repository settings:
+[docs/delivery.md](docs/delivery.md#set-up-releases-in-your-own-copy) has the steps.
 
 The version is derived from git tags by setuptools-scm; never edit `_version.py`.
 
-`release.yml` runs `ci.yml` for the tagged commit first and builds only if it passes. A failing in-Fabric test run fails the deploy.
-
 ### GitHub Environments
 
-Create the environments `dev`, `test` and `prod` under *Settings, Environments*. **Add required reviewers to
-`prod`** (and `test` if you want a gate) so the deploy pauses for approval.
+For your own copy only. Create the environments `dev`, `test` and `prod` under *Settings, Environments*. **Add
+required reviewers to `prod`** (and `test` if you want a gate) so the deploy pauses for approval. Do this before you
+set `DEPLOY_ON_RELEASE`: GitHub creates a missing environment without any protection.
 
 | Kind | Name | Purpose |
 | --- | --- | --- |
@@ -369,7 +370,7 @@ src/fabric_utils/     the package (autorun, patterns, lakehouse, direct_interfac
                       see utils/readme.md for the utils helpers)
 tests/unit/           unit tests (Spark-marked tests need a JVM)
 tests/scripts/        tests for the delivery scripts
-scripts/              build.ps1 (local wheel), setup.ps1 (dev setup), release.ps1 (version, changelog and tag),
+scripts/              build.ps1 (local wheel), setup.ps1 (dev setup),
                       build_tests_zip.py, changelog_section.py, deploy_environment.py, deploy_workspace.py and
                       manual_deploy.ps1 (manual deploy with the Fabric CLI), docs_tables.py (README and spec tables),
                       spark-test.sh (WSL Spark runner)
@@ -379,7 +380,7 @@ reference-notebooks/  setup, walkthroughs (core, metadata config, patterns, sche
                       and the in-Fabric test notebooks (test-setup, test-runner)
 docs/                 glossary, concepts, maintenance, troubleshooting, delivery, result, verification
 specs/                architecture, conventions, testing notes and the roadmap
-.github/              CI, release and deploy workflows
+.github/              CI, PR title, release-please, release and deploy (example) workflows
 ```
 
 ## Further reading
